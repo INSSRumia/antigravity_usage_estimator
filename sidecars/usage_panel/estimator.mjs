@@ -721,3 +721,196 @@ export function savePluginSettings(settingsPath, settings) {
   mkdirSync(dirname(settingsPath), { recursive: true });
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2), 'utf8');
 }
+
+function toModelTokenMap(byModelRows) {
+  const map = {};
+  for (const r of byModelRows || []) {
+    map[r.family] = {
+      miss: r.miss,
+      hit: r.hit,
+      output: r.output,
+      steps: r.steps,
+    };
+  }
+  return map;
+}
+
+function toNullableNumber(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function createQuotaRecord({
+  id,
+  rootDir = getDefaultAntigravityDir(),
+  planTier = 'standard_pro',
+  fiveHourResetMs,
+  fiveHourRemaining,
+  weeklyResetMs,
+  weeklyRemaining,
+  note = '',
+  recordedAtMs = Date.now(),
+} = {}) {
+  const fhEnd = Number.isFinite(fiveHourResetMs) ? fiveHourResetMs : recordedAtMs;
+  const fhStart = fhEnd - FIVE_HOURS_MS;
+  const wkEnd = Number.isFinite(weeklyResetMs) ? weeklyResetMs : recordedAtMs;
+  const wkStart = wkEnd - SEVEN_DAYS_MS;
+
+  const scan = scanUsage({
+    rootDir,
+    windowStartMs: fhStart,
+    windowEndMs: fhEnd,
+    weeklyStartMs: wkStart,
+    weeklyEndMs: wkEnd,
+    planTier,
+  });
+
+  const fhRem = toNullableNumber(fiveHourRemaining);
+  const wkRem = toNullableNumber(weeklyRemaining);
+
+  return {
+    id: id || `${recordedAtMs}_${Math.random().toString(36).slice(2, 8)}`,
+    recordedAtMs,
+    recordedAtLocal: formatLocalTime(recordedAtMs),
+    planTier: scan.planTier,
+    planTierLabel: scan.planTierLabel,
+    note: typeof note === 'string' ? note.trim() : '',
+    fiveHour: {
+      resetAtMs: fhEnd,
+      resetAtLocal: formatLocalTime(fhEnd),
+      windowStartLocal: formatLocalTime(fhStart),
+      windowEndLocal: formatLocalTime(fhEnd),
+      remainingQuota: fhRem,
+      assumedUsedFrom100: fhRem !== null && fhRem <= 100 ? Number((100 - fhRem).toFixed(6)) : null,
+      sessionCount: scan.window.sessionCount,
+      totalTokens: {
+        miss: scan.window.miss,
+        hit: scan.window.hit,
+        output: scan.window.output,
+        steps: scan.window.steps,
+      },
+      byModel: toModelTokenMap(scan.window.byModel),
+    },
+    weekly: {
+      resetAtMs: wkEnd,
+      resetAtLocal: formatLocalTime(wkEnd),
+      windowStartLocal: formatLocalTime(wkStart),
+      windowEndLocal: formatLocalTime(wkEnd),
+      remainingQuota: wkRem,
+      assumedUsedFrom100: wkRem !== null && wkRem <= 100 ? Number((100 - wkRem).toFixed(6)) : null,
+      sessionCount: scan.weekly.sessionCount,
+      totalTokens: {
+        miss: scan.weekly.miss,
+        hit: scan.weekly.hit,
+        output: scan.weekly.output,
+        steps: scan.weekly.steps,
+      },
+      byModel: toModelTokenMap(scan.weekly.byModel),
+    },
+  };
+}
+
+export function loadQuotaRecords(recordsPath) {
+  try {
+    if (!existsSync(recordsPath)) return [];
+    const data = JSON.parse(readFileSync(recordsPath, 'utf8'));
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveQuotaRecords(recordsPath, records) {
+  mkdirSync(dirname(recordsPath), { recursive: true });
+  writeFileSync(recordsPath, JSON.stringify(records, null, 2), 'utf8');
+}
+
+export function buildCalibrationJson(records, pluginVersion = '1.2.0') {
+  return JSON.stringify(
+    {
+      schemaVersion: 1,
+      pluginVersion,
+      exportedAtLocal: formatLocalTime(Date.now()),
+      privacyNotice: '不包含任何对话名称、会话ID、本地路径或聊天内容，仅包含重置时间、剩余额度与分模型聚合Token数。',
+      recordCount: records.length,
+      records,
+    },
+    null,
+    2
+  );
+}
+
+export function buildCalibrationCsv(records) {
+  const familySet = new Set();
+  for (const rec of records) {
+    for (const f of Object.keys(rec.fiveHour?.byModel || {})) familySet.add(f);
+    for (const f of Object.keys(rec.weekly?.byModel || {})) familySet.add(f);
+  }
+  const families = [...familySet].sort(compareModelFamilies);
+
+  const headers = [
+    '记录时间',
+    '套餐类型',
+    '备注',
+    '5小时重置时间',
+    '5小时剩余额度',
+    '5小时参考已用(100-剩余)',
+    '5小时总未命中Token',
+    '5小时总命中Token',
+    '5小时总输出Token',
+    '周重置时间',
+    '周剩余额度',
+    '周参考已用(100-剩余)',
+    '周总未命中Token',
+    '周总命中Token',
+    '周总输出Token',
+  ];
+
+  for (const f of families) {
+    headers.push(`5h_${f}_未命中`, `5h_${f}_命中`, `5h_${f}_输出`);
+  }
+  for (const f of families) {
+    headers.push(`周_${f}_未命中`, `周_${f}_命中`, `周_${f}_输出`);
+  }
+
+  const lines = [headers.map(escapeCsvField).join(',')];
+
+  for (const rec of records) {
+    const fh = rec.fiveHour || {};
+    const wk = rec.weekly || {};
+    const fhTot = fh.totalTokens || {};
+    const wkTot = wk.totalTokens || {};
+
+    const row = [
+      rec.recordedAtLocal || '',
+      rec.planTierLabel || rec.planTier || '',
+      sanitizeExcelText(rec.note || ''),
+      fh.resetAtLocal || '',
+      fh.remainingQuota ?? '',
+      fh.assumedUsedFrom100 ?? '',
+      fhTot.miss ?? 0,
+      fhTot.hit ?? 0,
+      fhTot.output ?? 0,
+      wk.resetAtLocal || '',
+      wk.remainingQuota ?? '',
+      wk.assumedUsedFrom100 ?? '',
+      wkTot.miss ?? 0,
+      wkTot.hit ?? 0,
+      wkTot.output ?? 0,
+    ];
+
+    for (const f of families) {
+      const m = fh.byModel?.[f];
+      row.push(m?.miss ?? 0, m?.hit ?? 0, m?.output ?? 0);
+    }
+    for (const f of families) {
+      const m = wk.byModel?.[f];
+      row.push(m?.miss ?? 0, m?.hit ?? 0, m?.output ?? 0);
+    }
+
+    lines.push(row.map(escapeCsvField).join(','));
+  }
+
+  return lines.join('\r\n') + '\r\n';
+}

@@ -4,22 +4,29 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SidecarApp, Response } from 'sidecar_sdk';
 import {
+  buildCalibrationCsv,
+  buildCalibrationJson,
   buildCsvContent,
+  createQuotaRecord,
   FIVE_HOURS_MS,
   getDefaultAntigravityDir,
   loadPluginSettings,
+  loadQuotaRecords,
   PLAN_TIERS,
   savePluginSettings,
+  saveQuotaRecords,
   scanUsage,
   SEVEN_DAYS_MS,
 } from './estimator.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = join(__dirname, '..', '..');
 const DATA_DIR =
   process.env.PLUGIN_DATA ||
   process.env.ANTIGRAVITY_PLUGIN_DATA ||
   join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'antigravity-usage-estimator');
 const SETTINGS_PATH = join(DATA_DIR, 'settings.json');
+const RECORDS_PATH = join(DATA_DIR, 'quota_records.json');
 
 const STATIC_FILES = {
   '/': ['index.html', 'text/html; charset=utf-8'],
@@ -31,6 +38,15 @@ const app = new SidecarApp();
 
 for (const [route, [fileName, contentType]] of Object.entries(STATIC_FILES)) {
   app.page(route, () => new Response(readFileSync(join(__dirname, fileName), 'utf8'), { contentType }));
+}
+
+function getPluginVersion() {
+  try {
+    const manifest = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
+    return manifest.version || '1.2.0';
+  } catch {
+    return '1.2.0';
+  }
 }
 
 function emptyTierPrices() {
@@ -57,7 +73,6 @@ function normalizeSettings(raw) {
       }
     }
   } else if (saved.modelPrices && typeof saved.modelPrices === 'object') {
-    // 兼容 v1.0.0 旧配置迁移到正价 Pro 5小时价格
     tierPrices.standard_pro.fiveHour = { ...saved.modelPrices };
   }
 
@@ -117,6 +132,8 @@ function buildPayload(overrides = null) {
     allScopePricingKind: settings.allScopePricingKind,
   });
 
+  const records = loadQuotaRecords(RECORDS_PATH);
+
   return {
     settings: {
       rootDir: settings.rootDir,
@@ -133,7 +150,14 @@ function buildPayload(overrides = null) {
       allScopePricingKind: settings.allScopePricingKind,
     },
     scanResult,
+    records,
   };
+}
+
+function makeTimestampSuffix() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 }
 
 app.api('/api/usage', () => buildPayload(), 'GET');
@@ -142,7 +166,6 @@ app.api('/api/settings', (data) => {
   const current = normalizeSettings(loadPluginSettings(SETTINGS_PATH));
   const next = normalizeSettings({ ...current, ...(data && typeof data === 'object' ? data : {}) });
 
-  // 支持前端只传当前套餐的价格更新（fiveHourPrices / weeklyPrices）
   const targetTier = next.planTier;
   if (data?.fiveHourPrices && typeof data.fiveHourPrices === 'object') {
     next.tierPrices[targetTier].fiveHour = { ...data.fiveHourPrices };
@@ -153,6 +176,91 @@ app.api('/api/settings', (data) => {
 
   savePluginSettings(SETTINGS_PATH, next);
   return buildPayload(next);
+}, 'POST');
+
+app.api('/api/records/preview', (data) => {
+  const settings = normalizeSettings(loadPluginSettings(SETTINGS_PATH));
+  const fhResetMs = Number.isFinite(Number(data?.fiveHourResetMs)) && data.fiveHourResetMs !== '' && data.fiveHourResetMs !== null
+    ? Number(data.fiveHourResetMs)
+    : Date.now();
+  const wkResetMs = Number.isFinite(Number(data?.weeklyResetMs)) && data.weeklyResetMs !== '' && data.weeklyResetMs !== null
+    ? Number(data.weeklyResetMs)
+    : Date.now();
+
+  const preview = createQuotaRecord({
+    id: 'preview',
+    rootDir: settings.rootDir,
+    planTier: PLAN_TIERS[data?.planTier] ? data.planTier : settings.planTier,
+    fiveHourResetMs: fhResetMs,
+    fiveHourRemaining: data?.fiveHourRemaining,
+    weeklyResetMs: wkResetMs,
+    weeklyRemaining: data?.weeklyRemaining,
+    note: data?.note || '',
+  });
+  return { preview };
+}, 'POST');
+
+app.api('/api/records', (data) => {
+  const settings = normalizeSettings(loadPluginSettings(SETTINGS_PATH));
+  const fhResetMs = Number.isFinite(Number(data?.fiveHourResetMs)) && data.fiveHourResetMs !== '' && data.fiveHourResetMs !== null
+    ? Number(data.fiveHourResetMs)
+    : null;
+  const wkResetMs = Number.isFinite(Number(data?.weeklyResetMs)) && data.weeklyResetMs !== '' && data.weeklyResetMs !== null
+    ? Number(data.weeklyResetMs)
+    : null;
+
+  if (!fhResetMs || !wkResetMs) {
+    throw new Error('请填写完整的五小时重置时间与周重置时间。');
+  }
+
+  const record = createQuotaRecord({
+    rootDir: settings.rootDir,
+    planTier: PLAN_TIERS[data?.planTier] ? data.planTier : settings.planTier,
+    fiveHourResetMs: fhResetMs,
+    fiveHourRemaining: data?.fiveHourRemaining,
+    weeklyResetMs: wkResetMs,
+    weeklyRemaining: data?.weeklyRemaining,
+    note: data?.note || '',
+  });
+
+  const existing = loadQuotaRecords(RECORDS_PATH);
+  const updated = [record, ...existing];
+  saveQuotaRecords(RECORDS_PATH, updated);
+  return { record, records: updated };
+}, 'POST');
+
+app.api('/api/records/delete', (data) => {
+  const existing = loadQuotaRecords(RECORDS_PATH);
+  const updated = data?.clearAll
+    ? []
+    : existing.filter((r) => r.id !== data?.id);
+  saveQuotaRecords(RECORDS_PATH, updated);
+  return { records: updated };
+}, 'POST');
+
+app.api('/api/records/export', (data) => {
+  const format = data?.format === 'csv' ? 'csv' : 'json';
+  const records = loadQuotaRecords(RECORDS_PATH);
+  if (records.length === 0) {
+    throw new Error('暂无额度记录可导出，请先添加至少一条记录。');
+  }
+
+  const stamp = makeTimestampSuffix();
+  const fileName = `antigravity_quota_records_${stamp}.${format}`;
+  const content = format === 'csv'
+    ? buildCalibrationCsv(records)
+    : buildCalibrationJson(records, getPluginVersion());
+
+  if (data?.saveToDownloads) {
+    const downloadsDir = join(homedir(), 'Downloads');
+    mkdirSync(downloadsDir, { recursive: true });
+    const outPath = join(downloadsDir, fileName);
+    const body = format === 'csv' ? `\uFEFF${content}` : content;
+    writeFileSync(outPath, body, 'utf8');
+    return { fileName, savedPath: outPath, content, format };
+  }
+
+  return { fileName, content, format };
 }, 'POST');
 
 app.api('/api/export-csv', (data) => {
@@ -177,10 +285,7 @@ app.api('/api/export-csv', (data) => {
     actualUsage: actualNum,
   });
 
-  const d = new Date();
-  const pad = (n) => String(n).padStart(2, '0');
-  const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
-  const fileName = `antigravity_usage_${scope}_${stamp}.csv`;
+  const fileName = `antigravity_usage_${scope}_${makeTimestampSuffix()}.csv`;
 
   if (data.saveToDownloads) {
     const downloadsDir = join(homedir(), 'Downloads');

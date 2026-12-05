@@ -1,4 +1,4 @@
-const TABS = ['window', 'weekly', 'export', 'pricing'];
+const TABS = ['window', 'weekly', 'records', 'export', 'pricing'];
 
 const state = {
   payload: null,
@@ -266,7 +266,19 @@ function render(payload) {
     $('wk-ratio-usage')
   );
 
-  // 3. 全量导出分页
+  // 3. 额度记录分页
+  if ($('rec-tier').value !== settings.planTier && !state.recTierUserTouched) {
+    $('rec-tier').value = settings.planTier;
+  }
+  if (!$('rec-fh-reset-dt').value && settings.resetTimestampMs) {
+    $('rec-fh-reset-dt').value = toLocalDateTimeInput(settings.resetTimestampMs);
+  }
+  if (!$('rec-wk-reset-dt').value && settings.weeklyResetTimestampMs) {
+    $('rec-wk-reset-dt').value = toLocalDateTimeInput(settings.weeklyResetTimestampMs);
+  }
+  renderRecordsList(payload.records || []);
+
+  // 4. 全量导出分页
   const all = scanResult.all;
   $('all-est-usage').textContent = fmtNum(all.estimatedUsage);
   $('all-pricing-kind-sub').textContent =
@@ -307,6 +319,117 @@ function render(payload) {
   );
 
   setStatus(`已扫描 ${all.sessionCount} 个会话 · 当前套餐：${tierLabel}（${fmtTime(scanResult.generatedAtMs)}）`);
+}
+
+function formatModelTokenSummary(byModel) {
+  const entries = Object.entries(byModel || {});
+  if (entries.length === 0) return '无记录';
+  return entries
+    .map(([fam, t]) => `${fam}: ${fmtInt(t.miss)}/${fmtInt(t.hit)}/${fmtInt(t.output)}`)
+    .join(' | ');
+}
+
+function renderRecordsList(records) {
+  const tbody = $('rec-list-tbody');
+  $('rec-count-badge').textContent = `${records.length} 条记录`;
+  tbody.innerHTML = '';
+
+  if (records.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--ui-fg-muted)">暂无额度记录，填写上方重置时间与剩余额度后点击「添加到额度记录」</td></tr>';
+    return;
+  }
+
+  for (const r of records) {
+    const fh = r.fiveHour || {};
+    const wk = r.weekly || {};
+    const fhRem = fh.remainingQuota !== null && fh.remainingQuota !== undefined ? fh.remainingQuota : '-';
+    const wkRem = wk.remainingQuota !== null && wk.remainingQuota !== undefined ? wk.remainingQuota : '-';
+
+    const tr = document.createElement('tr');
+    tr.innerHTML = `
+      <td style="white-space:nowrap">
+        <div><strong>${escapeHtml(r.recordedAtLocal || '')}</strong></div>
+        <div class="session-id">${escapeHtml(r.planTierLabel || r.planTier || '')}</div>
+      </td>
+      <td style="white-space:nowrap">
+        <div><strong>剩余：${escapeHtml(String(fhRem))}</strong></div>
+        <div class="session-id">重置：${escapeHtml(fh.resetAtLocal || '-')}</div>
+      </td>
+      <td style="white-space:nowrap">
+        <div><strong>剩余：${escapeHtml(String(wkRem))}</strong></div>
+        <div class="session-id">重置：${escapeHtml(wk.resetAtLocal || '-')}</div>
+      </td>
+      <td class="token-summary-cell">
+        <div><strong>5h：</strong>${escapeHtml(formatModelTokenSummary(fh.byModel))}</div>
+        <div><strong>周：</strong>${escapeHtml(formatModelTokenSummary(wk.byModel))}</div>
+      </td>
+      <td>${escapeHtml(r.note || '-')}</td>
+      <td><button type="button" class="btn btn-ghost btn-sm" data-del-rec="${escapeHtml(r.id)}">删除</button></td>
+    `;
+    tbody.appendChild(tr);
+  }
+
+  tbody.querySelectorAll('button[data-del-rec]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const res = await apiFetch('/api/records/delete', {
+        method: 'POST',
+        body: JSON.stringify({ id: btn.dataset.delRec }),
+      });
+      if (state.payload) {
+        state.payload.records = res.records;
+        renderRecordsList(res.records);
+      }
+      setStatus('已删除该条额度记录');
+    });
+  });
+}
+
+function getRecordFormData() {
+  const fhDt = $('rec-fh-reset-dt').value;
+  const wkDt = $('rec-wk-reset-dt').value;
+  return {
+    planTier: $('rec-tier').value,
+    fiveHourResetMs: fhDt ? Date.parse(fhDt) : null,
+    fiveHourRemaining: $('rec-fh-remaining').value.trim(),
+    weeklyResetMs: wkDt ? Date.parse(wkDt) : null,
+    weeklyRemaining: $('rec-wk-remaining').value.trim(),
+    note: $('rec-note').value.trim(),
+  };
+}
+
+function triggerTextDownload(fileName, content, mimeType) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function handleRecordExport(format, mode) {
+  const res = await apiFetch('/api/records/export', {
+    method: 'POST',
+    body: JSON.stringify({
+      format,
+      saveToDownloads: mode === 'downloads',
+    }),
+  });
+  if (mode === 'downloads') {
+    setStatus(`额度记录已保存到下载目录：${res.savedPath}`);
+    return;
+  }
+  if (mode === 'copy') {
+    await navigator.clipboard.writeText(res.content);
+    setStatus(`已复制 ${res.fileName} 到剪贴板（不含对话隐私）`);
+    return;
+  }
+  const body = format === 'csv' ? `\uFEFF${res.content}` : res.content;
+  const mime = format === 'csv' ? 'text/csv;charset=utf-8' : 'application/json;charset=utf-8';
+  triggerTextDownload(res.fileName, body, mime);
+  setStatus(`已下载反推数据包：${res.fileName}`);
 }
 
 async function refreshUsage() {
@@ -350,15 +473,7 @@ async function handleExport(mode) {
     return;
   }
 
-  const blob = new Blob([`\uFEFF${res.csv}`], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = res.fileName;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  triggerTextDownload(res.fileName, `\uFEFF${res.csv}`, 'text/csv;charset=utf-8');
   setStatus(`已触发下载：${res.fileName}（${includeTitle ? '含对话名称' : '已隐藏对话名称'}）`);
 }
 
@@ -464,6 +579,90 @@ function bindEvents() {
   $('btn-download-csv').addEventListener('click', () => handleExport('download').catch((e) => setStatus(e.message, true)));
   $('btn-save-downloads').addEventListener('click', () => handleExport('downloads').catch((e) => setStatus(e.message, true)));
   $('btn-copy-csv').addEventListener('click', () => handleExport('copy').catch((e) => setStatus(e.message, true)));
+
+  // 额度记录分页事件
+  $('rec-tier').addEventListener('change', () => {
+    state.recTierUserTouched = true;
+  });
+  $('rec-sync-windows').addEventListener('click', () => {
+    const fhVal = $('fh-reset-dt').value;
+    const wkVal = $('wk-reset-dt').value;
+    if (fhVal) $('rec-fh-reset-dt').value = fhVal;
+    if (wkVal) $('rec-wk-reset-dt').value = wkVal;
+    if (state.payload?.settings?.planTier) {
+      $('rec-tier').value = state.payload.settings.planTier;
+    }
+    setStatus('已同步窗口页的重置时间与套餐设置');
+  });
+  $('rec-fh-apply-cd').addEventListener('click', () => {
+    const mins = Number($('rec-fh-countdown-min').value);
+    if (!Number.isFinite(mins) || mins < 0) return;
+    $('rec-fh-reset-dt').value = toLocalDateTimeInput(Date.now() + mins * 60_000);
+  });
+  $('rec-wk-apply-cd').addEventListener('click', () => {
+    const hours = Number($('rec-wk-countdown-hours').value);
+    if (!Number.isFinite(hours) || hours < 0) return;
+    $('rec-wk-reset-dt').value = toLocalDateTimeInput(Date.now() + hours * 3_600_000);
+  });
+  $('rec-btn-preview').addEventListener('click', async () => {
+    try {
+      const form = getRecordFormData();
+      const { preview } = await apiFetch('/api/records/preview', {
+        method: 'POST',
+        body: JSON.stringify(form),
+      });
+      const box = $('rec-preview-box');
+      box.classList.remove('hidden');
+      box.textContent =
+        `套餐: ${preview.planTierLabel}\n` +
+        `5h窗口: ${preview.fiveHour.windowStartLocal} ~ ${preview.fiveHour.windowEndLocal} | 剩余=${preview.fiveHour.remainingQuota ?? '-'}\n` +
+        `  5h模型Token: ${formatModelTokenSummary(preview.fiveHour.byModel)}\n` +
+        `周窗口: ${preview.weekly.windowStartLocal} ~ ${preview.weekly.windowEndLocal} | 剩余=${preview.weekly.remainingQuota ?? '-'}\n` +
+        `  周模型Token: ${formatModelTokenSummary(preview.weekly.byModel)}`;
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  });
+  $('rec-btn-add').addEventListener('click', async () => {
+    try {
+      const form = getRecordFormData();
+      if (!form.fiveHourResetMs || !form.weeklyResetMs) {
+        setStatus('请先填写当前的五小时重置时间与周重置时间（可用右侧倒计时换算）', true);
+        return;
+      }
+      if (form.fiveHourRemaining === '' && form.weeklyRemaining === '') {
+        setStatus('请至少填写剩余五小时额度或剩余周额度', true);
+        return;
+      }
+      const res = await apiFetch('/api/records', {
+        method: 'POST',
+        body: JSON.stringify(form),
+      });
+      if (state.payload) {
+        state.payload.records = res.records;
+        renderRecordsList(res.records);
+      }
+      $('rec-preview-box').classList.add('hidden');
+      setStatus(`已添加额度记录（共 ${res.records.length} 条）`);
+    } catch (e) {
+      setStatus(e.message, true);
+    }
+  });
+  $('rec-export-json').addEventListener('click', () => handleRecordExport('json', 'download').catch((e) => setStatus(e.message, true)));
+  $('rec-export-csv').addEventListener('click', () => handleRecordExport('csv', 'download').catch((e) => setStatus(e.message, true)));
+  $('rec-save-json').addEventListener('click', () => handleRecordExport('json', 'downloads').catch((e) => setStatus(e.message, true)));
+  $('rec-copy-json').addEventListener('click', () => handleRecordExport('json', 'copy').catch((e) => setStatus(e.message, true)));
+  $('rec-clear-all').addEventListener('click', async () => {
+    const res = await apiFetch('/api/records/delete', {
+      method: 'POST',
+      body: JSON.stringify({ clearAll: true }),
+    });
+    if (state.payload) {
+      state.payload.records = res.records;
+      renderRecordsList(res.records);
+    }
+    setStatus('已清空所有额度记录');
+  });
 
   // 价格设置事件
   $('tier-card-standard').addEventListener('click', async () => {

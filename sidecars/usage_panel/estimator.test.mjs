@@ -4,8 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  buildCalibrationCsv,
+  buildCalibrationJson,
   buildCsvContent,
   classifyModelFamily,
+  createQuotaRecord,
   FIVE_HOURS_MS,
   getEffectivePricing,
   scanUsage,
@@ -114,6 +117,35 @@ test('scanUsage separates 5-hour, weekly, and all-history windows with tier and 
     assert.match(csvWeekly, /推断周额度用量,6\.200000/);
     assert.match(csvWeekly, /填写实际用量,6\.000000/);
     assert.match(csvWeekly, /套餐类型,正价 Pro/);
+
+    // 额度记录快照与反推导出验证（绝不包含对话名称/ID）
+    const record = createQuotaRecord({
+      rootDir: root,
+      planTier: 'budget_pro',
+      fiveHourResetMs: nowMs,
+      fiveHourRemaining: 72.5,
+      weeklyResetMs: nowMs,
+      weeklyRemaining: 88,
+      note: 'Carbon + Hydrogen test',
+      recordedAtMs: nowMs,
+    });
+    assert.equal(record.fiveHour.remainingQuota, 72.5);
+    assert.equal(record.fiveHour.assumedUsedFrom100, 27.5);
+    assert.equal(record.weekly.remainingQuota, 88);
+    assert.equal(record.fiveHour.byModel.Neon.miss, 1_000_000);
+    assert.equal(record.weekly.byModel.Hydrogen.miss, 2_000_000);
+
+    const calJson = buildCalibrationJson([record], '1.2.0');
+    assert.doesNotMatch(calJson, /Window Neon Chat/);
+    assert.doesNotMatch(calJson, /Weekly Hydrogen Chat/);
+    assert.doesNotMatch(calJson, /11111111-1111-1111-1111-111111111111/);
+    assert.match(calJson, /"remainingQuota": 72\.5/);
+
+    const calCsv = buildCalibrationCsv([record]);
+    assert.doesNotMatch(calCsv, /Window Neon Chat/);
+    assert.match(calCsv, /5h_Neon_未命中/);
+    assert.match(calCsv, /周_Hydrogen_未命中/);
+    assert.match(calCsv, /低价 Pro/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -218,8 +218,33 @@ select.input option {
 }
 
 .input-sm { max-width: 140px; flex: 0 1 140px; }
+.input-xs { max-width: 96px; flex: 0 1 96px; }
 .input-num { width: 78px; flex: 0 0 78px; text-align: right; font-family: var(--ui-mono); }
 .input-select { width: auto; flex: 0 0 auto; }
+
+.two-col-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 8px;
+}
+
+.preview-box {
+  border: 1px dashed var(--ui-border);
+  background: var(--ui-field-bg);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  font-family: var(--ui-mono);
+}
+
+.token-summary-cell {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--ui-fg-muted);
+  max-width: 280px;
+}
 
 .segmented {
   display: inline-flex;

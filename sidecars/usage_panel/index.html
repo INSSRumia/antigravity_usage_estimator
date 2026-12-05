@@ -25,6 +25,7 @@
       <nav class="tabs" role="tablist" aria-label="功能分页">
         <button type="button" role="tab" id="tabbtn-window" aria-controls="tab-window" aria-selected="true" data-tab="window" class="tab active">5小时窗口</button>
         <button type="button" role="tab" id="tabbtn-weekly" aria-controls="tab-weekly" aria-selected="false" data-tab="weekly" class="tab">周额度</button>
+        <button type="button" role="tab" id="tabbtn-records" aria-controls="tab-records" aria-selected="false" data-tab="records" class="tab">额度记录</button>
         <button type="button" role="tab" id="tabbtn-export" aria-controls="tab-export" aria-selected="false" data-tab="export" class="tab">全量导出</button>
         <button type="button" role="tab" id="tabbtn-pricing" aria-controls="tab-pricing" aria-selected="false" data-tab="pricing" class="tab">价格设置</button>
       </nav>
@@ -248,7 +249,111 @@
       </section>
     </main>
 
-    <!-- 分页 3：全量导出 -->
+    <!-- 分页 3：额度记录（用于反推价格） -->
+    <main id="tab-records" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-records">
+      <section class="card notice-card">
+        <div class="notice-text">
+          <strong>隐私安全声明：</strong>此页面记录并导出的数据<strong>仅包含重置时间、剩余额度及各模型聚合 Token 数</strong>，绝不包含任何对话名称、会话 ID、聊天内容或本地路径，可放心发送给作者用于反推各模型单价。
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">新增额度快照记录</h2>
+          <button id="rec-sync-windows" type="button" class="btn btn-secondary btn-sm">从窗口页同步重置时间</button>
+        </div>
+
+        <div class="control-grid">
+          <div class="two-col-grid">
+            <div class="field-group">
+              <label class="field-label" for="rec-fh-reset-dt">当前五小时重置时间</label>
+              <div class="inline-row wrap">
+                <input id="rec-fh-reset-dt" type="datetime-local" class="input">
+                <input id="rec-fh-countdown-min" type="number" min="0" step="1" placeholder="剩余分钟" class="input input-xs">
+                <button id="rec-fh-apply-cd" type="button" class="btn btn-secondary btn-sm">换算</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="rec-fh-remaining">当前剩余五小时额度</label>
+              <input id="rec-fh-remaining" type="number" min="0" step="any" placeholder="例如 82.5（填界面显示的剩余额度）" class="input">
+            </div>
+          </div>
+
+          <div class="two-col-grid">
+            <div class="field-group">
+              <label class="field-label" for="rec-wk-reset-dt">当前周重置时间</label>
+              <div class="inline-row wrap">
+                <input id="rec-wk-reset-dt" type="datetime-local" class="input">
+                <input id="rec-wk-countdown-hours" type="number" min="0" step="any" placeholder="剩余小时" class="input input-xs">
+                <button id="rec-wk-apply-cd" type="button" class="btn btn-secondary btn-sm">换算</button>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="rec-wk-remaining">当前剩余周额度</label>
+              <input id="rec-wk-remaining" type="number" min="0" step="any" placeholder="例如 65.0（填界面显示的剩余周额度）" class="input">
+            </div>
+          </div>
+
+          <div class="two-col-grid">
+            <div class="field-group">
+              <label class="field-label" for="rec-tier">套餐类型</label>
+              <select id="rec-tier" class="input">
+                <option value="standard_pro">正价 Pro</option>
+                <option value="budget_pro">低价 Pro</option>
+              </select>
+            </div>
+
+            <div class="field-group">
+              <label class="field-label" for="rec-note">备注（可选）</label>
+              <input id="rec-note" type="text" placeholder="例如：主要跑了 Carbon / Hydrogen" class="input">
+            </div>
+          </div>
+
+          <div class="inline-row wrap">
+            <button id="rec-btn-add" type="button" class="btn btn-primary">添加到额度记录</button>
+            <button id="rec-btn-preview" type="button" class="btn btn-secondary">预览当前窗口 Token</button>
+          </div>
+
+          <div id="rec-preview-box" class="preview-box hidden"></div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">已保存的额度记录</h2>
+            <span id="rec-count-badge" class="muted-tag">0 条记录</span>
+          </div>
+          <div class="inline-row wrap">
+            <button id="rec-export-json" type="button" class="btn btn-primary btn-sm">下载 JSON（反推推荐）</button>
+            <button id="rec-export-csv" type="button" class="btn btn-secondary btn-sm">下载 CSV</button>
+            <button id="rec-save-json" type="button" class="btn btn-secondary btn-sm">保存 JSON 到下载目录</button>
+            <button id="rec-copy-json" type="button" class="btn btn-ghost btn-sm">复制 JSON</button>
+            <button id="rec-clear-all" type="button" class="btn btn-ghost btn-sm">清空</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>记录时间 / 套餐</th>
+                <th>5小时（剩余 / 重置）</th>
+                <th>周额度（剩余 / 重置）</th>
+                <th>窗口内模型 Token 摘要</th>
+                <th>备注</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="rec-list-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- 分页 4：全量导出 -->
     <main id="tab-export" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-export">
       <section class="metrics-grid">
         <div class="metric-card accent">
