@@ -267,6 +267,9 @@ function render(payload) {
   );
 
   // 3. 额度记录分页
+  if (!$('rec-recorded-dt').value) {
+    $('rec-recorded-dt').value = toLocalDateTimeInput(Date.now());
+  }
   if ($('rec-tier').value !== settings.planTier && !state.recTierUserTouched) {
     $('rec-tier').value = settings.planTier;
   }
@@ -385,9 +388,11 @@ function renderRecordsList(records) {
 }
 
 function getRecordFormData() {
+  const recDt = $('rec-recorded-dt').value;
   const fhDt = $('rec-fh-reset-dt').value;
   const wkDt = $('rec-wk-reset-dt').value;
   return {
+    recordedAtMs: recDt ? Date.parse(recDt) : Date.now(),
     planTier: $('rec-tier').value,
     fiveHourResetMs: fhDt ? Date.parse(fhDt) : null,
     fiveHourRemaining: $('rec-fh-remaining').value.trim(),
@@ -581,6 +586,10 @@ function bindEvents() {
   $('btn-copy-csv').addEventListener('click', () => handleExport('copy').catch((e) => setStatus(e.message, true)));
 
   // 额度记录分页事件
+  $('rec-set-now').addEventListener('click', () => {
+    $('rec-recorded-dt').value = toLocalDateTimeInput(Date.now());
+    setStatus('已将记录时间设为当前时间');
+  });
   $('rec-tier').addEventListener('change', () => {
     state.recTierUserTouched = true;
   });
@@ -614,7 +623,7 @@ function bindEvents() {
       const box = $('rec-preview-box');
       box.classList.remove('hidden');
       box.textContent =
-        `套餐: ${preview.planTierLabel}\n` +
+        `记录时间: ${preview.recordedAtLocal} | 套餐: ${preview.planTierLabel}\n` +
         `5h窗口: ${preview.fiveHour.windowStartLocal} ~ ${preview.fiveHour.windowEndLocal} | 剩余=${preview.fiveHour.remainingQuota ?? '-'}\n` +
         `  5h模型Token: ${formatModelTokenSummary(preview.fiveHour.byModel)}\n` +
         `周窗口: ${preview.weekly.windowStartLocal} ~ ${preview.weekly.windowEndLocal} | 剩余=${preview.weekly.remainingQuota ?? '-'}\n` +

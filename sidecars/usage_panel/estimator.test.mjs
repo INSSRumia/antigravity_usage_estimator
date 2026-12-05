@@ -118,7 +118,8 @@ test('scanUsage separates 5-hour, weekly, and all-history windows with tier and 
     assert.match(csvWeekly, /填写实际用量,6\.000000/);
     assert.match(csvWeekly, /套餐类型,正价 Pro/);
 
-    // 额度记录快照与反推导出验证（绝不包含对话名称/ID）
+    // 额度记录快照与反推导出验证（绝不包含对话名称/ID，且窗口截止到 recordedAtMs）
+    const snapshotAtMs = Date.parse('2026-12-05T08:30:00Z');
     const record = createQuotaRecord({
       rootDir: root,
       planTier: 'budget_pro',
@@ -127,12 +128,13 @@ test('scanUsage separates 5-hour, weekly, and all-history windows with tier and 
       weeklyResetMs: nowMs,
       weeklyRemaining: 88,
       note: 'Carbon + Hydrogen test',
-      recordedAtMs: nowMs,
+      recordedAtMs: snapshotAtMs,
     });
     assert.equal(record.fiveHour.remainingQuota, 72.5);
     assert.equal(record.fiveHour.assumedUsedFrom100, 27.5);
     assert.equal(record.weekly.remainingQuota, 88);
-    assert.equal(record.fiveHour.byModel.Neon.miss, 1_000_000);
+    // 09:00 的 CHECKPOINT 晚于记录时间 08:30，不应计入该条快照
+    assert.equal(record.fiveHour.byModel.Neon.miss, 500_000);
     assert.equal(record.weekly.byModel.Hydrogen.miss, 2_000_000);
 
     const calJson = buildCalibrationJson([record], '1.2.0');

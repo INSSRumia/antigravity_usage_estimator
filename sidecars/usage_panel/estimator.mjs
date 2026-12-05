@@ -752,10 +752,12 @@ export function createQuotaRecord({
   note = '',
   recordedAtMs = Date.now(),
 } = {}) {
-  const fhEnd = Number.isFinite(fiveHourResetMs) ? fiveHourResetMs : recordedAtMs;
-  const fhStart = fhEnd - FIVE_HOURS_MS;
-  const wkEnd = Number.isFinite(weeklyResetMs) ? weeklyResetMs : recordedAtMs;
-  const wkStart = wkEnd - SEVEN_DAYS_MS;
+  const fhResetMs = Number.isFinite(fiveHourResetMs) ? fiveHourResetMs : recordedAtMs;
+  const fhStart = fhResetMs - FIVE_HOURS_MS;
+  const fhEnd = Math.min(fhResetMs, recordedAtMs);
+  const wkResetMs = Number.isFinite(weeklyResetMs) ? weeklyResetMs : recordedAtMs;
+  const wkStart = wkResetMs - SEVEN_DAYS_MS;
+  const wkEnd = Math.min(wkResetMs, recordedAtMs);
 
   const scan = scanUsage({
     rootDir,
@@ -777,8 +779,8 @@ export function createQuotaRecord({
     planTierLabel: scan.planTierLabel,
     note: typeof note === 'string' ? note.trim() : '',
     fiveHour: {
-      resetAtMs: fhEnd,
-      resetAtLocal: formatLocalTime(fhEnd),
+      resetAtMs: fhResetMs,
+      resetAtLocal: formatLocalTime(fhResetMs),
       windowStartLocal: formatLocalTime(fhStart),
       windowEndLocal: formatLocalTime(fhEnd),
       remainingQuota: fhRem,
@@ -793,8 +795,8 @@ export function createQuotaRecord({
       byModel: toModelTokenMap(scan.window.byModel),
     },
     weekly: {
-      resetAtMs: wkEnd,
-      resetAtLocal: formatLocalTime(wkEnd),
+      resetAtMs: wkResetMs,
+      resetAtLocal: formatLocalTime(wkResetMs),
       windowStartLocal: formatLocalTime(wkStart),
       windowEndLocal: formatLocalTime(wkEnd),
       remainingQuota: wkRem,

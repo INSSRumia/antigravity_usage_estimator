@@ -298,17 +298,25 @@
 
           <div class="two-col-grid">
             <div class="field-group">
+              <label class="field-label" for="rec-recorded-dt">记录时间（用于截断并对齐快照时间点，支持补录）</label>
+              <div class="inline-row">
+                <input id="rec-recorded-dt" type="datetime-local" class="input">
+                <button id="rec-set-now" type="button" class="btn btn-secondary btn-sm">设为当前</button>
+              </div>
+            </div>
+
+            <div class="field-group">
               <label class="field-label" for="rec-tier">套餐类型</label>
               <select id="rec-tier" class="input">
                 <option value="standard_pro">正价 Pro</option>
                 <option value="budget_pro">低价 Pro</option>
               </select>
             </div>
+          </div>
 
-            <div class="field-group">
-              <label class="field-label" for="rec-note">备注（可选）</label>
-              <input id="rec-note" type="text" placeholder="例如：主要跑了 Carbon / Hydrogen" class="input">
-            </div>
+          <div class="field-group">
+            <label class="field-label" for="rec-note">备注（可选）</label>
+            <input id="rec-note" type="text" placeholder="例如：主要跑了 Carbon / Hydrogen" class="input">
           </div>
 
           <div class="inline-row wrap">

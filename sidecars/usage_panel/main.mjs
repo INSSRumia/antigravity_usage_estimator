@@ -180,12 +180,15 @@ app.api('/api/settings', (data) => {
 
 app.api('/api/records/preview', (data) => {
   const settings = normalizeSettings(loadPluginSettings(SETTINGS_PATH));
+  const recordedAtMs = Number.isFinite(Number(data?.recordedAtMs)) && data.recordedAtMs !== '' && data.recordedAtMs !== null
+    ? Number(data.recordedAtMs)
+    : Date.now();
   const fhResetMs = Number.isFinite(Number(data?.fiveHourResetMs)) && data.fiveHourResetMs !== '' && data.fiveHourResetMs !== null
     ? Number(data.fiveHourResetMs)
-    : Date.now();
+    : recordedAtMs;
   const wkResetMs = Number.isFinite(Number(data?.weeklyResetMs)) && data.weeklyResetMs !== '' && data.weeklyResetMs !== null
     ? Number(data.weeklyResetMs)
-    : Date.now();
+    : recordedAtMs;
 
   const preview = createQuotaRecord({
     id: 'preview',
@@ -196,12 +199,16 @@ app.api('/api/records/preview', (data) => {
     weeklyResetMs: wkResetMs,
     weeklyRemaining: data?.weeklyRemaining,
     note: data?.note || '',
+    recordedAtMs,
   });
   return { preview };
 }, 'POST');
 
 app.api('/api/records', (data) => {
   const settings = normalizeSettings(loadPluginSettings(SETTINGS_PATH));
+  const recordedAtMs = Number.isFinite(Number(data?.recordedAtMs)) && data.recordedAtMs !== '' && data.recordedAtMs !== null
+    ? Number(data.recordedAtMs)
+    : Date.now();
   const fhResetMs = Number.isFinite(Number(data?.fiveHourResetMs)) && data.fiveHourResetMs !== '' && data.fiveHourResetMs !== null
     ? Number(data.fiveHourResetMs)
     : null;
@@ -221,6 +228,7 @@ app.api('/api/records', (data) => {
     weeklyResetMs: wkResetMs,
     weeklyRemaining: data?.weeklyRemaining,
     note: data?.note || '',
+    recordedAtMs,
   });
 
   const existing = loadQuotaRecords(RECORDS_PATH);
