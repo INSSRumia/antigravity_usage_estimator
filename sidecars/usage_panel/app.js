@@ -32,8 +32,37 @@ function toLocalDateTimeInput(ms) {
 function setStatus(text, isError = false) {
   const el = $('status-line');
   el.textContent = text;
-  el.style.color = isError ? 'var(--danger)' : 'var(--fg-muted)';
+  el.style.color = isError ? 'var(--ui-danger)' : 'var(--ui-fg-muted)';
 }
+
+function syncColorSchemeFromHost() {
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim()
+    || getComputedStyle(document.body).backgroundColor;
+  const rgbMatch = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(bg);
+  let isDark = false;
+  if (rgbMatch) {
+    const r = Number(rgbMatch[1]);
+    const g = Number(rgbMatch[2]);
+    const b = Number(rgbMatch[3]);
+    isDark = (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+  } else if (/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(bg)) {
+    const hex = bg.slice(1);
+    const full = hex.length === 3 ? hex.split('').map((c) => c + c).join('') : hex;
+    const r = Number.parseInt(full.slice(0, 2), 16);
+    const g = Number.parseInt(full.slice(2, 4), 16);
+    const b = Number.parseInt(full.slice(4, 6), 16);
+    isDark = (0.299 * r + 0.587 * g + 0.114 * b) < 128;
+  }
+  const mode = isDark ? 'dark' : 'light';
+  document.documentElement.dataset.theme = mode;
+  document.documentElement.style.colorScheme = mode;
+}
+
+window.addEventListener('message', (event) => {
+  if (event.data?.type === 'theme-change') {
+    queueMicrotask(syncColorSchemeFromHost);
+  }
+});
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -66,7 +95,7 @@ function switchTab(tabName) {
 function renderModelRows(tbody, rows) {
   tbody.innerHTML = '';
   if (!rows || rows.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--fg-muted)">当前范围无用量记录</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--ui-fg-muted)">当前范围无用量记录</td></tr>';
     return;
   }
   for (const r of rows) {
@@ -90,7 +119,7 @@ function renderModelRows(tbody, rows) {
 function renderSessionRows(tbody, sessions) {
   tbody.innerHTML = '';
   if (!sessions || sessions.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--fg-muted)">当前范围暂无会话</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--ui-fg-muted)">当前范围暂无会话</td></tr>';
     return;
   }
   for (const s of sessions) {
@@ -487,5 +516,6 @@ function bindEvents() {
   });
 }
 
+syncColorSchemeFromHost();
 bindEvents();
 refreshUsage();
