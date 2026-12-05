@@ -62,11 +62,31 @@ html, body {
   margin-bottom: 8px;
 }
 
+.title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .app-title {
   margin: 0;
   font-size: 15px;
   font-weight: 700;
 }
+
+.tier-pill {
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--primary) 35%, transparent);
+  background: var(--accent-bg);
+  color: var(--primary);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.tier-pill:hover { filter: brightness(0.95); }
 
 .status-line {
   margin: 2px 0 0;
@@ -76,9 +96,10 @@ html, body {
 
 .tabs {
   display: flex;
-  gap: 4px;
+  gap: 2px;
   border-top: 1px solid var(--border);
   padding-top: 6px;
+  overflow-x: auto;
 }
 
 .tab {
@@ -86,11 +107,12 @@ html, body {
   border: none;
   background: transparent;
   color: var(--fg-muted);
-  padding: 6px 12px 8px;
+  padding: 6px 11px 8px;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   border-bottom: 2px solid transparent;
+  white-space: nowrap;
 }
 
 .tab:hover { color: var(--fg); }
@@ -236,6 +258,45 @@ html, body {
   font-weight: 600;
   cursor: pointer;
   padding: 0;
+}
+
+.tier-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.tier-card {
+  appearance: none;
+  text-align: left;
+  background: var(--field-bg);
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: var(--fg);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tier-card:hover { background: var(--hover); }
+.tier-card.active {
+  background: var(--accent-bg);
+  border-color: var(--primary);
+}
+
+.tier-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tier-card-desc {
+  font-size: 11px;
+  color: var(--fg-muted);
+  line-height: 1.5;
 }
 
 .metrics-grid {

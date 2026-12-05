@@ -7,7 +7,9 @@ import {
   buildCsvContent,
   classifyModelFamily,
   FIVE_HOURS_MS,
+  getEffectivePricing,
   scanUsage,
+  SEVEN_DAYS_MS,
 } from './estimator.mjs';
 
 test('classifyModelFamily maps Neon, Hydrogen, Carbon, Flash properly', () => {
@@ -19,7 +21,22 @@ test('classifyModelFamily maps Neon, Hydrogen, Carbon, Flash properly', () => {
   assert.equal(classifyModelFamily(''), '未知模型');
 });
 
-test('scanUsage separates 5-hour window vs all history, inherits CHECKPOINT model, and applies per-model prices', () => {
+test('Pro tier defaults match standard_pro and 2x budget_pro rules', () => {
+  const stdNeon = getEffectivePricing('Neon', {}, 'standard_pro', 'fiveHour');
+  const stdHyd = getEffectivePricing('Hydrogen', {}, 'standard_pro', 'fiveHour');
+  assert.deepEqual(stdNeon, { miss: 20, hit: 0.2, output: 20, configured: true });
+  assert.deepEqual(stdHyd, { miss: 10, hit: 0.1, output: 10, configured: true });
+
+  const budNeon = getEffectivePricing('Neon', {}, 'budget_pro', 'fiveHour');
+  const budHyd = getEffectivePricing('Hydrogen', {}, 'budget_pro', 'fiveHour');
+  assert.deepEqual(budNeon, { miss: 40, hit: 0.4, output: 40, configured: true });
+  assert.deepEqual(budHyd, { miss: 20, hit: 0.2, output: 20, configured: true });
+
+  const stdWeeklyHyd = getEffectivePricing('Hydrogen', {}, 'standard_pro', 'weekly');
+  assert.deepEqual(stdWeeklyHyd, { miss: 0, hit: 0, output: 0, configured: false });
+});
+
+test('scanUsage separates 5-hour, weekly, and all-history windows with tier and weekly prices', () => {
   const root = join(tmpdir(), `agy_plugin_test_${Date.now()}`);
   try {
     const convA = '11111111-1111-1111-1111-111111111111';
@@ -29,67 +46,74 @@ test('scanUsage separates 5-hour window vs all history, inherits CHECKPOINT mode
     mkdirSync(join(root, 'annotations'), { recursive: true });
 
     writeFileSync(join(root, 'annotations', `${convA}.pbtxt`), 'title:"Window Neon Chat"', 'utf8');
-    writeFileSync(join(root, 'annotations', `${convB}.pbtxt`), 'title:"Old Hydrogen Chat"', 'utf8');
+    writeFileSync(join(root, 'annotations', `${convB}.pbtxt`), 'title:"Weekly Hydrogen Chat"', 'utf8');
 
     const nowMs = Date.parse('2026-12-05T10:00:00Z');
-    const inWin1 = '2026-12-05T08:00:00Z';
-    const inWin2 = '2026-12-05T09:00:00Z';
-    const outWin = '2026-12-04T08:00:00Z';
+    const in5h1 = '2026-12-05T08:00:00Z';
+    const in5h2 = '2026-12-05T09:00:00Z';
+    const inWeekOnly = '2026-12-02T10:00:00Z'; // 3 days ago: inside 7d, outside 5h
+    const olderThanWeek = '2026-11-20T10:00:00Z'; // 15 days ago: outside both windows
 
-    // convA: 1 old Neon step + 1 in-window Neon step + 1 in-window CHECKPOINT (no model field -> inherits Neon)
+    // convA: 1 step outside 7d + 1 Neon step in 5h + 1 CHECKPOINT in 5h (inherits Neon)
     writeFileSync(
       join(root, 'brain', convA, '.system_generated', 'logs', 'transcript.jsonl'),
       [
-        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: outWin, model: 'gemini-4-neon-high', input_tokens: 100_000, cache_read_tokens: 0, output_tokens: 0 }),
-        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: inWin1, model: 'gemini-4-neon-high', input_tokens: 500_000, cache_read_tokens: 5_000_000, output_tokens: 250_000 }),
-        JSON.stringify({ type: 'CHECKPOINT', created_at: inWin2, input_tokens: 500_000, cache_read_tokens: 5_000_000, output_tokens: 250_000 }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: olderThanWeek, model: 'gemini-4-neon-high', input_tokens: 100_000, cache_read_tokens: 0, output_tokens: 0 }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: in5h1, model: 'gemini-4-neon-high', input_tokens: 500_000, cache_read_tokens: 5_000_000, output_tokens: 250_000 }),
+        JSON.stringify({ type: 'CHECKPOINT', created_at: in5h2, input_tokens: 500_000, cache_read_tokens: 5_000_000, output_tokens: 250_000 }),
       ].join('\n'),
       'utf8'
     );
 
-    // convB: Hydrogen inside window
+    // convB: 1 Hydrogen step in 5h + 1 Hydrogen step 3 days ago (weekly only)
     writeFileSync(
       join(root, 'brain', convB, '.system_generated', 'logs', 'transcript.jsonl'),
       [
-        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: inWin1, model: 'gemini-4-hydrogen-high', input_tokens: 1_000_000, cache_read_tokens: 0, output_tokens: 1_000_000 }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: inWeekOnly, model: 'gemini-4-hydrogen-high', input_tokens: 1_000_000, cache_read_tokens: 0, output_tokens: 0 }),
+        JSON.stringify({ type: 'PLANNER_RESPONSE', created_at: in5h1, model: 'gemini-4-hydrogen-high', input_tokens: 1_000_000, cache_read_tokens: 0, output_tokens: 1_000_000 }),
       ].join('\n'),
       'utf8'
     );
 
-    // 默认仅 Neon 有价格 (20 / 0.2 / 20)，Hydrogen 默认为 0
-    const resDefault = scanUsage({
+    // 正价 Pro：5小时 Neon=32, Hydrogen=(10*1+10*1)=20 -> 总计 52
+    const resStd = scanUsage({
       rootDir: root,
       windowStartMs: nowMs - FIVE_HOURS_MS,
       windowEndMs: nowMs,
+      weeklyStartMs: nowMs - SEVEN_DAYS_MS,
+      weeklyEndMs: nowMs,
+      planTier: 'standard_pro',
+      weeklyPrices: {
+        Neon: { miss: 2, hit: 0.02, output: 2, configured: true },
+        Hydrogen: { miss: 1, hit: 0.01, output: 1, configured: true },
+      },
     });
 
-    assert.equal(resDefault.all.sessionCount, 2);
-    assert.equal(resDefault.window.sessionCount, 2);
-    // Window Neon: miss=1M (20) + hit=10M (2) + out=0.5M (10) = 32
-    assert.ok(Math.abs(resDefault.window.estimatedUsage - 32) < 1e-9);
-    // All Neon: +0.1M miss (+2) = 34
-    assert.ok(Math.abs(resDefault.all.estimatedUsage - 34) < 1e-9);
+    assert.ok(Math.abs(resStd.window.estimatedUsage - 52) < 1e-9);
+    // Weekly: Neon(1M,10M,0.5M)=2+0.2+1=3.2; Hydrogen(2M,0,1M)=2+1=3 -> 6.2
+    assert.ok(Math.abs(resStd.weekly.estimatedUsage - 6.2) < 1e-9);
+    // All (with default fiveHour pricing): 52 + older Neon 2 + weekOnly Hydrogen 10 = 64
+    assert.ok(Math.abs(resStd.all.estimatedUsage - 64) < 1e-9);
 
-    // 配置 Hydrogen 单价后重新计算
-    const resCustom = scanUsage({
+    // 低价 Pro：5小时单价是正价两倍 -> 52 * 2 = 104
+    const resBudget = scanUsage({
       rootDir: root,
       windowStartMs: nowMs - FIVE_HOURS_MS,
       windowEndMs: nowMs,
-      modelPrices: { Hydrogen: { miss: 5, hit: 0.1, output: 10 } },
+      weeklyStartMs: nowMs - SEVEN_DAYS_MS,
+      weeklyEndMs: nowMs,
+      planTier: 'budget_pro',
     });
-    // Window: Neon 32 + Hydrogen (5*1 + 10*1 = 15) = 47
-    assert.ok(Math.abs(resCustom.window.estimatedUsage - 47) < 1e-9);
+    assert.ok(Math.abs(resBudget.window.estimatedUsage - 104) < 1e-9);
+    assert.equal(resBudget.weekly.estimatedUsage, 0);
 
-    // CSV 默认不携带对话名称
-    const csvPrivate = buildCsvContent(resCustom, { scope: 'window', includeTitle: false, actualUsage: 45 });
-    assert.doesNotMatch(csvPrivate, /对话名称/);
-    assert.doesNotMatch(csvPrivate, /Window Neon Chat/);
-    assert.match(csvPrivate, /推断5小时额度用量,47\.000000/);
-    assert.match(csvPrivate, /填写实际用量,45\.000000/);
-
-    const csvPublic = buildCsvContent(resCustom, { scope: 'all', includeTitle: true });
-    assert.match(csvPublic, /对话名称/);
-    assert.match(csvPublic, /Window Neon Chat/);
+    // CSV 周额度导出验证（默认不携带对话名称）
+    const csvWeekly = buildCsvContent(resStd, { scope: 'weekly', includeTitle: false, actualUsage: 6.0 });
+    assert.doesNotMatch(csvWeekly, /对话名称/);
+    assert.doesNotMatch(csvWeekly, /Weekly Hydrogen Chat/);
+    assert.match(csvWeekly, /推断周额度用量,6\.200000/);
+    assert.match(csvWeekly, /填写实际用量,6\.000000/);
+    assert.match(csvWeekly, /套餐类型,正价 Pro/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

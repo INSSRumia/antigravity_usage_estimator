@@ -1,8 +1,8 @@
 {
   "name": "antigravity-usage-estimator",
   "displayName": "Antigravity 用量推断",
-  "version": "1.0.0",
-  "description": "统计本地 transcript.jsonl 各模型 Token 用量，提供 5 小时窗口估算对比与 CSV 导出。",
+  "version": "1.1.0",
+  "description": "统计本地 transcript.jsonl 各模型 Token 用量，支持 5 小时窗口、周额度对比、正价/低价 Pro 套餐计价与 CSV 导出。",
   "logo": "assets/logo.svg",
   "homepage": "https://github.com/INSSRumia/antigravity_usage_estimator",
   "repository": {
@@ -10,8 +10,8 @@
     "url": "https://github.com/INSSRumia/antigravity_usage_estimator.git"
   },
   "suggestedPrompts": [
-    "打开用量推断面板查看当前 5 小时窗口统计",
-    "导出所有会话的 Token 用量 CSV",
-    "配置不同模型的 Token 计价系数"
+    "打开用量推断面板查看当前 5 小时与周额度统计",
+    "切换正价/低价 Pro 并配置周额度单价",
+    "导出所有会话的 Token 用量 CSV"
   ]
 }

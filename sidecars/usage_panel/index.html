@@ -13,55 +13,60 @@
     <header class="topbar">
       <div class="topbar-row">
         <div>
-          <h1 class="app-title">Antigravity 用量推断</h1>
+          <div class="title-row">
+            <h1 class="app-title">Antigravity 用量推断</h1>
+            <button id="tier-pill" type="button" class="tier-pill" title="点击切换 Pro 套餐与价格设置">-</button>
+          </div>
           <p id="status-line" class="status-line">正在加载本地日志...</p>
         </div>
         <button id="btn-refresh" type="button" class="btn btn-secondary">刷新统计</button>
       </div>
 
       <nav class="tabs" role="tablist" aria-label="功能分页">
-        <button type="button" role="tab" id="tabbtn-window" aria-controls="tab-window" aria-selected="true" data-tab="window" class="tab active">5小时窗口对比</button>
-        <button type="button" role="tab" id="tabbtn-all" aria-controls="tab-all" aria-selected="false" data-tab="all" class="tab">全量历史与导出</button>
+        <button type="button" role="tab" id="tabbtn-window" aria-controls="tab-window" aria-selected="true" data-tab="window" class="tab active">5小时窗口</button>
+        <button type="button" role="tab" id="tabbtn-weekly" aria-controls="tab-weekly" aria-selected="false" data-tab="weekly" class="tab">周额度</button>
+        <button type="button" role="tab" id="tabbtn-export" aria-controls="tab-export" aria-selected="false" data-tab="export" class="tab">全量导出</button>
+        <button type="button" role="tab" id="tabbtn-pricing" aria-controls="tab-pricing" aria-selected="false" data-tab="pricing" class="tab">价格设置</button>
       </nav>
     </header>
 
-    <!-- 分页 1（默认）：5小时窗口统计与实际用量对比 -->
+    <!-- 分页 1（默认）：5小时窗口 -->
     <main id="tab-window" class="tab-panel active" role="tabpanel" aria-labelledby="tabbtn-window">
       <section class="card notice-card">
         <div class="notice-text">
-          Antigravity 插件接口暂未开放官方实时配额与重置时间。默认统计<strong>最近 5 小时</strong>日志，你也可以填入界面显示的重置时间与实际用量进行对比校准。
+          当前使用 <strong id="fh-tier-label">-</strong> 5小时单价计算。Antigravity 插件接口暂未提供官方实时配额与重置时间，可手动填入重置时间与实际用量进行校准对比。
         </div>
       </section>
 
       <section class="card">
         <div class="section-head">
-          <h2 class="section-title">窗口时间与实际用量</h2>
-          <span id="window-range-label" class="muted-tag">-</span>
+          <h2 class="section-title">5小时窗口时间与实际用量</h2>
+          <span id="fh-range-label" class="muted-tag">-</span>
         </div>
 
         <div class="control-grid">
           <div class="field-group">
             <label class="field-label">窗口模式</label>
             <div class="segmented">
-              <button type="button" id="mode-rolling" class="seg-btn active">最近 5 小时滚动</button>
-              <button type="button" id="mode-reset" class="seg-btn">按重置时间锁定</button>
+              <button type="button" id="fh-mode-rolling" class="seg-btn active">最近 5 小时滚动</button>
+              <button type="button" id="fh-mode-reset" class="seg-btn">按重置时间锁定</button>
             </div>
           </div>
 
-          <div id="reset-controls" class="field-group hidden">
-            <label class="field-label" for="input-reset-dt">下次重置时间（窗口 = 重置前 5 小时）</label>
-            <div class="inline-row">
-              <input id="input-reset-dt" type="datetime-local" class="input">
-              <input id="input-countdown-min" type="number" min="0" step="1" placeholder="或填剩余分钟" class="input input-sm">
-              <button id="btn-apply-countdown" type="button" class="btn btn-secondary btn-sm">按倒计时换算</button>
+          <div id="fh-reset-controls" class="field-group hidden">
+            <label class="field-label" for="fh-reset-dt">下次重置时间（统计范围 = 重置前 5 小时）</label>
+            <div class="inline-row wrap">
+              <input id="fh-reset-dt" type="datetime-local" class="input">
+              <input id="fh-countdown-min" type="number" min="0" step="1" placeholder="或填剩余分钟" class="input input-sm">
+              <button id="fh-apply-countdown" type="button" class="btn btn-secondary btn-sm">按倒计时换算</button>
             </div>
           </div>
 
           <div class="field-group">
-            <label class="field-label" for="input-actual-usage">实际用量（手动填入以便对比）</label>
+            <label class="field-label" for="fh-actual-usage">实际 5 小时用量（手动填入以便对比）</label>
             <div class="inline-row">
-              <input id="input-actual-usage" type="number" min="0" step="any" placeholder="例如 38.5 或实际额度数值" class="input">
-              <button id="btn-clear-actual" type="button" class="btn btn-ghost btn-sm">清空</button>
+              <input id="fh-actual-usage" type="number" min="0" step="any" placeholder="例如 38.5 或实际额度数值" class="input">
+              <button id="fh-clear-actual" type="button" class="btn btn-ghost btn-sm">清空</button>
             </div>
           </div>
         </div>
@@ -70,28 +75,28 @@
       <section class="metrics-grid">
         <div class="metric-card accent">
           <div class="metric-label">公式估算用量</div>
-          <div id="win-est-usage" class="metric-value">-</div>
+          <div id="fh-est-usage" class="metric-value">-</div>
         </div>
         <div class="metric-card">
           <div class="metric-label">实际填写用量</div>
-          <div id="win-actual-usage" class="metric-value">-</div>
+          <div id="fh-actual-display" class="metric-value">-</div>
         </div>
         <div class="metric-card">
           <div class="metric-label">差值 (估算 - 实际)</div>
-          <div id="win-diff-usage" class="metric-value">-</div>
-          <div id="win-ratio-usage" class="metric-sub"></div>
+          <div id="fh-diff-usage" class="metric-value">-</div>
+          <div id="fh-ratio-usage" class="metric-sub"></div>
         </div>
         <div class="metric-card">
           <div class="metric-label">窗口内未命中 / 命中 / 输出</div>
-          <div id="win-tokens-compact" class="metric-value sm-num">-</div>
-          <div id="win-session-count" class="metric-sub">-</div>
+          <div id="fh-tokens-compact" class="metric-value sm-num">-</div>
+          <div id="fh-session-count" class="metric-sub">-</div>
         </div>
       </section>
 
       <section class="card">
         <div class="section-head">
-          <h2 class="section-title">窗口内分模型统计（点击前往单价设置）</h2>
-          <button id="btn-goto-pricing" type="button" class="link-btn">调整各模型价格 →</button>
+          <h2 class="section-title">5小时窗口分模型统计</h2>
+          <button type="button" class="link-btn goto-pricing-btn">调整套餐与单价 →</button>
         </div>
         <div class="table-wrap">
           <table class="data-table">
@@ -101,19 +106,19 @@
                 <th class="num">未命中</th>
                 <th class="num">命中</th>
                 <th class="num">输出</th>
-                <th class="num">单价 (未/命/出)</th>
+                <th class="num">5小时单价 (未/命/出)</th>
                 <th class="num">估算小计</th>
               </tr>
             </thead>
-            <tbody id="win-model-tbody"></tbody>
+            <tbody id="fh-model-tbody"></tbody>
           </table>
         </div>
       </section>
 
       <section class="card">
         <div class="section-head">
-          <h2 class="section-title">窗口内活跃会话（最新在最前）</h2>
-          <span id="win-sessions-badge" class="muted-tag">0 个会话</span>
+          <h2 class="section-title">5小时窗口活跃会话（最新在最前）</h2>
+          <span id="fh-sessions-badge" class="muted-tag">0 个会话</span>
         </div>
         <div class="table-wrap">
           <table class="data-table">
@@ -128,18 +133,128 @@
                 <th>模型</th>
               </tr>
             </thead>
-            <tbody id="win-sessions-tbody"></tbody>
+            <tbody id="fh-sessions-tbody"></tbody>
           </table>
         </div>
       </section>
     </main>
 
-    <!-- 分页 2：全量历史、多模型单价配置与 CSV 导出 -->
-    <main id="tab-all" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-all">
+    <!-- 分页 2：周额度 -->
+    <main id="tab-weekly" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-weekly">
+      <section class="card notice-card">
+        <div class="notice-text">
+          当前使用 <strong id="wk-tier-label">-</strong> 周额度单价计算。<span id="wk-unconfigured-hint">由于周额度比例尚不明确，周单价默认按 0 计算；你可以在「价格设置」中自定义周单价，或结合下方本周 Token 数据与实际周用量进行推算。</span>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">周额度窗口时间与实际用量</h2>
+          <span id="wk-range-label" class="muted-tag">-</span>
+        </div>
+
+        <div class="control-grid">
+          <div class="field-group">
+            <label class="field-label">周窗口模式</label>
+            <div class="segmented">
+              <button type="button" id="wk-mode-rolling" class="seg-btn active">最近 7 天滚动</button>
+              <button type="button" id="wk-mode-reset" class="seg-btn">按周重置时间锁定</button>
+            </div>
+          </div>
+
+          <div id="wk-reset-controls" class="field-group hidden">
+            <label class="field-label" for="wk-reset-dt">下次周重置时间（统计范围 = 重置前 7 天 / 168 小时）</label>
+            <div class="inline-row wrap">
+              <input id="wk-reset-dt" type="datetime-local" class="input">
+              <input id="wk-countdown-hours" type="number" min="0" step="any" placeholder="或填剩余小时" class="input input-sm">
+              <button id="wk-apply-countdown" type="button" class="btn btn-secondary btn-sm">按倒计时换算</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="wk-actual-usage">实际周用量（手动填入以便对比或推算）</label>
+            <div class="inline-row">
+              <input id="wk-actual-usage" type="number" min="0" step="any" placeholder="例如 42.0 或实际周额度数值" class="input">
+              <button id="wk-clear-actual" type="button" class="btn btn-ghost btn-sm">清空</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section class="metrics-grid">
         <div class="metric-card accent">
-          <div class="metric-label">全量公式估算用量</div>
+          <div class="metric-label">公式估算周用量</div>
+          <div id="wk-est-usage" class="metric-value">-</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">实际填写周用量</div>
+          <div id="wk-actual-display" class="metric-value">-</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">差值 (估算 - 实际)</div>
+          <div id="wk-diff-usage" class="metric-value">-</div>
+          <div id="wk-ratio-usage" class="metric-sub"></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">本周未命中 / 命中 / 输出</div>
+          <div id="wk-tokens-compact" class="metric-value sm-num">-</div>
+          <div id="wk-session-count" class="metric-sub">-</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">周额度分模型统计</h2>
+          <button type="button" class="link-btn goto-pricing-btn">配置周额度单价 →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模型系列</th>
+                <th class="num">未命中</th>
+                <th class="num">命中</th>
+                <th class="num">输出</th>
+                <th class="num">周单价 (未/命/出)</th>
+                <th class="num">估算小计</th>
+              </tr>
+            </thead>
+            <tbody id="wk-model-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">本周活跃会话（最新在最前）</h2>
+          <span id="wk-sessions-badge" class="muted-tag">0 个会话</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>最新时间</th>
+                <th>会话</th>
+                <th class="num">未命中</th>
+                <th class="num">命中</th>
+                <th class="num">输出</th>
+                <th class="num">估算</th>
+                <th>模型</th>
+              </tr>
+            </thead>
+            <tbody id="wk-sessions-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- 分页 3：全量导出 -->
+    <main id="tab-export" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-export">
+      <section class="metrics-grid">
+        <div class="metric-card accent">
+          <div class="metric-label">全量估算用量</div>
           <div id="all-est-usage" class="metric-value">-</div>
+          <div id="all-pricing-kind-sub" class="metric-sub">-</div>
         </div>
         <div class="metric-card">
           <div class="metric-label">缓存未命中 Token 总数</div>
@@ -153,31 +268,6 @@
           <div class="metric-label">输出 Token 总数 / 会话数</div>
           <div id="all-out-tokens" class="metric-value sm-num">-</div>
           <div id="all-session-count" class="metric-sub">-</div>
-        </div>
-      </section>
-
-      <section id="pricing-card" class="card">
-        <div class="section-head">
-          <h2 class="section-title">分模型 Token 单价配置（每 1M Token）</h2>
-          <div class="inline-row">
-            <button id="btn-reset-prices" type="button" class="btn btn-secondary btn-sm">恢复默认 (Neon 20/0.2/20)</button>
-            <button id="btn-save-prices" type="button" class="btn btn-primary btn-sm">保存并重算</button>
-          </div>
-        </div>
-        <p class="hint-text">Neon 默认为 20 / 0.2 / 20；其余模型系列默认按 0 计算，填好单价后点击“保存并重算”即可同步更新两个分页。</p>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>模型系列</th>
-                <th>缓存未命中单价</th>
-                <th>缓存命中单价</th>
-                <th>输出单价</th>
-                <th>状态 / 快捷</th>
-              </tr>
-            </thead>
-            <tbody id="pricing-tbody"></tbody>
-          </table>
         </div>
       </section>
 
@@ -200,8 +290,17 @@
               <select id="select-export-scope" class="input input-select">
                 <option value="all">全量历史会话</option>
                 <option value="window">当前 5 小时窗口</option>
+                <option value="weekly">当前周额度窗口</option>
               </select>
 
+              <label class="field-label inline-label" for="select-all-pricing-kind">全量计价体系：</label>
+              <select id="select-all-pricing-kind" class="input input-select">
+                <option value="fiveHour">5小时额度单价</option>
+                <option value="weekly">周额度单价</option>
+              </select>
+            </div>
+
+            <div class="inline-row wrap">
               <label class="checkbox-label" title="默认不勾选：对话名称可能包含个人或项目隐私">
                 <input id="chk-include-title" type="checkbox">
                 <span>导出 CSV 携带对话名字（默认不携带，保护隐私）</span>
@@ -220,6 +319,7 @@
       <section class="card">
         <div class="section-head">
           <h2 class="section-title">全量模型汇总</h2>
+          <button type="button" class="link-btn goto-pricing-btn">调整套餐与单价 →</button>
         </div>
         <div class="table-wrap">
           <table class="data-table">
@@ -257,6 +357,94 @@
               </tr>
             </thead>
             <tbody id="all-sessions-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- 分页 4：价格设置 -->
+    <main id="tab-pricing" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-pricing">
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">选择订阅套餐（两套套餐独立保存价格）</h2>
+        </div>
+
+        <div class="tier-grid">
+          <button type="button" id="tier-card-standard" class="tier-card active">
+            <div class="tier-card-head">
+              <strong>正价 Pro</strong>
+              <span class="badge badge-ok">标准额度 1x</span>
+            </div>
+            <div class="tier-card-desc">
+              5小时默认：Neon (20 / 0.2 / 20)、Hydrogen (10 / 0.1 / 10)<br>
+              周额度默认：尚不可知（0 / 0 / 0，可自定义）
+            </div>
+          </button>
+
+          <button type="button" id="tier-card-budget" class="tier-card">
+            <div class="tier-card-head">
+              <strong>低价 Pro</strong>
+              <span class="badge badge-warn">5小时额度减半 · 单价 2x</span>
+            </div>
+            <div class="tier-card-desc">
+              5小时默认：Neon (40 / 0.4 / 40)、Hydrogen (20 / 0.2 / 20)<br>
+              周额度默认：尚不可知（0 / 0 / 0，可自定义）
+            </div>
+          </button>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">5 小时额度单价（每 1M Token）</h2>
+            <p class="hint-text" style="margin:2px 0 0">当前编辑套餐：<strong id="pricing-editing-tier-fh">-</strong></p>
+          </div>
+          <div class="inline-row wrap">
+            <button id="btn-copy-standard-2x" type="button" class="btn btn-secondary btn-sm hidden">按正价 Pro 5小时价格 × 2 填充</button>
+            <button id="btn-reset-tier-prices" type="button" class="btn btn-secondary btn-sm">恢复当前套餐默认</button>
+            <button id="btn-save-prices" type="button" class="btn btn-primary btn-sm">保存价格设置</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模型系列</th>
+                <th>缓存未命中单价</th>
+                <th>缓存命中单价</th>
+                <th>输出单价</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="fh-pricing-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">周额度单价（每 1M Token）</h2>
+            <p class="hint-text" style="margin:2px 0 0">当前编辑套餐：<strong id="pricing-editing-tier-wk">-</strong>（周额度占比规则尚不明确，默认 0，可自行推算后填入）</p>
+          </div>
+          <div class="inline-row wrap">
+            <button id="btn-clear-weekly-prices" type="button" class="btn btn-ghost btn-sm">清空周单价</button>
+            <button id="btn-save-prices-wk" type="button" class="btn btn-primary btn-sm">保存价格设置</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模型系列</th>
+                <th>缓存未命中单价</th>
+                <th>缓存命中单价</th>
+                <th>输出单价</th>
+                <th>状态</th>
+              </tr>
+            </thead>
+            <tbody id="wk-pricing-tbody"></tbody>
           </table>
         </div>
       </section>

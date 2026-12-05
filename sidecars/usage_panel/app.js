@@ -1,7 +1,10 @@
+const TABS = ['window', 'weekly', 'export', 'pricing'];
+
 const state = {
   payload: null,
   activeTab: 'window',
-  draftPrices: {},
+  draftFiveHour: {},
+  draftWeekly: {},
 };
 
 const $ = (id) => document.getElementById(id);
@@ -32,6 +35,14 @@ function setStatus(text, isError = false) {
   el.style.color = isError ? 'var(--danger)' : 'var(--fg-muted)';
 }
 
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 async function apiFetch(path, options = {}) {
   const fetcher = window.sidecar?.fetch ? window.sidecar.fetch : fetch;
   const res = await fetcher(path, options);
@@ -44,7 +55,7 @@ async function apiFetch(path, options = {}) {
 
 function switchTab(tabName) {
   state.activeTab = tabName;
-  for (const name of ['window', 'all']) {
+  for (const name of TABS) {
     const active = name === tabName;
     $(`tabbtn-${name}`).classList.toggle('active', active);
     $(`tabbtn-${name}`).setAttribute('aria-selected', String(active));
@@ -101,33 +112,31 @@ function renderSessionRows(tbody, sessions) {
   }
 }
 
-function renderPricingTable(detectedFamilies, effectiveModelPrices) {
-  const tbody = $('pricing-tbody');
+function renderEditablePriceTable(tbody, detectedFamilies, pricesMap, draftTarget, planTier, windowKind) {
   tbody.innerHTML = '';
-  state.draftPrices = {};
-
   for (const fam of detectedFamilies) {
-    const p = effectiveModelPrices[fam] || { miss: 0, hit: 0, output: 0, configured: false };
-    state.draftPrices[fam] = { miss: p.miss, hit: p.hit, output: p.output };
+    const p = pricesMap[fam] || { miss: 0, hit: 0, output: 0, configured: false };
+    draftTarget[fam] = {
+      miss: p.miss,
+      hit: p.hit,
+      output: p.output,
+      configured: Boolean(p.configured),
+    };
 
-    const tr = document.createElement('tr');
-    const statusHtml = fam === 'Neon'
-      ? '<span class="badge badge-ok">Neon 默认</span>'
+    const isPreset = windowKind === 'fiveHour' && (fam === 'Neon' || fam === 'Hydrogen');
+    const statusHtml = isPreset
+      ? `<span class="badge badge-ok">${planTier === 'budget_pro' ? '低价Pro预设' : '正价Pro预设'}</span>`
       : p.configured
         ? '<span class="badge badge-ok">已配置</span>'
-        : '<span class="badge badge-warn">待配置</span>';
+        : '<span class="badge badge-warn">未定价(0)</span>';
 
+    const tr = document.createElement('tr');
     tr.innerHTML = `
       <td><strong>${escapeHtml(fam)}</strong></td>
-      <td><input type="number" min="0" step="any" class="input input-num" data-fam="${escapeHtml(fam)}" data-field="miss" value="${p.miss}"></td>
-      <td><input type="number" min="0" step="any" class="input input-num" data-fam="${escapeHtml(fam)}" data-field="hit" value="${p.hit}"></td>
-      <td><input type="number" min="0" step="any" class="input input-num" data-fam="${escapeHtml(fam)}" data-field="output" value="${p.output}"></td>
-      <td>
-        <div class="inline-row">
-          ${statusHtml}
-          ${fam !== 'Neon' ? `<button type="button" class="btn btn-ghost btn-sm" data-apply-neon="${escapeHtml(fam)}">套用Neon</button>` : ''}
-        </div>
-      </td>
+      <td><input type="number" min="0" step="any" class="input input-num" data-kind="${windowKind}" data-fam="${escapeHtml(fam)}" data-field="miss" value="${p.miss}"></td>
+      <td><input type="number" min="0" step="any" class="input input-num" data-kind="${windowKind}" data-fam="${escapeHtml(fam)}" data-field="hit" value="${p.hit}"></td>
+      <td><input type="number" min="0" step="any" class="input input-num" data-kind="${windowKind}" data-fam="${escapeHtml(fam)}" data-field="output" value="${p.output}"></td>
+      <td>${statusHtml}</td>
     `;
     tbody.appendChild(tr);
   }
@@ -137,84 +146,138 @@ function renderPricingTable(detectedFamilies, effectiveModelPrices) {
       const fam = input.dataset.fam;
       const field = input.dataset.field;
       const val = Number(input.value);
-      if (!state.draftPrices[fam]) state.draftPrices[fam] = { miss: 0, hit: 0, output: 0 };
-      state.draftPrices[fam][field] = Number.isFinite(val) && val >= 0 ? val : 0;
-    });
-  });
-
-  tbody.querySelectorAll('button[data-apply-neon]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const fam = btn.dataset.applyNeon;
-      state.draftPrices[fam] = { miss: 20, hit: 0.2, output: 20 };
-      for (const [k, v] of Object.entries(state.draftPrices[fam])) {
-        const inp = tbody.querySelector(`input[data-fam="${CSS.escape(fam)}"][data-field="${k}"]`);
-        if (inp) inp.value = String(v);
-      }
+      if (!draftTarget[fam]) draftTarget[fam] = { miss: 0, hit: 0, output: 0, configured: true };
+      draftTarget[fam][field] = Number.isFinite(val) && val >= 0 ? val : 0;
+      draftTarget[fam].configured = true;
     });
   });
 }
 
-function updateComparisonCards() {
-  if (!state.payload) return;
-  const est = state.payload.scanResult.window.estimatedUsage;
-  const raw = $('input-actual-usage').value.trim();
+function updateComparisonBlock(estValue, inputEl, actualEl, diffEl, ratioEl) {
+  const raw = inputEl.value.trim();
   const actual = raw !== '' ? Number(raw) : NaN;
-
-  $('win-est-usage').textContent = fmtNum(est);
   if (Number.isFinite(actual) && actual >= 0) {
-    $('win-actual-usage').textContent = fmtNum(actual);
-    const diff = est - actual;
-    $('win-diff-usage').textContent = `${diff >= 0 ? '+' : ''}${fmtNum(diff)}`;
-    $('win-ratio-usage').textContent = est > 0 ? `实际 / 估算 = ${(actual / est).toFixed(3)}x` : '';
+    actualEl.textContent = fmtNum(actual);
+    const diff = estValue - actual;
+    diffEl.textContent = `${diff >= 0 ? '+' : ''}${fmtNum(diff)}`;
+    ratioEl.textContent = estValue > 0 ? `实际 / 估算 = ${(actual / estValue).toFixed(3)}x` : '估算为 0，暂无法计算比例';
   } else {
-    $('win-actual-usage').textContent = '未填写';
-    $('win-diff-usage').textContent = '-';
-    $('win-ratio-usage').textContent = '填入实际用量后显示偏差';
+    actualEl.textContent = '未填写';
+    diffEl.textContent = '-';
+    ratioEl.textContent = '填入实际用量后显示偏差';
   }
 }
 
 function render(payload) {
   state.payload = payload;
   const { settings, scanResult } = payload;
+  const tierLabel = scanResult.planTierLabel;
 
-  // 窗口控制同步
-  const isReset = settings.windowMode === 'reset';
-  $('mode-rolling').classList.toggle('active', !isReset);
-  $('mode-reset').classList.toggle('active', isReset);
-  $('reset-controls').classList.toggle('hidden', !isReset);
-  if (settings.resetTimestampMs && !$('input-reset-dt').value) {
-    $('input-reset-dt').value = toLocalDateTimeInput(settings.resetTimestampMs);
+  $('tier-pill').textContent = `套餐：${tierLabel}`;
+  $('fh-tier-label').textContent = tierLabel;
+  $('wk-tier-label').textContent = tierLabel;
+  $('pricing-editing-tier-fh').textContent = tierLabel;
+  $('pricing-editing-tier-wk').textContent = tierLabel;
+
+  // 1. 5小时窗口分页
+  const fhIsReset = settings.windowMode === 'reset';
+  $('fh-mode-rolling').classList.toggle('active', !fhIsReset);
+  $('fh-mode-reset').classList.toggle('active', fhIsReset);
+  $('fh-reset-controls').classList.toggle('hidden', !fhIsReset);
+  if (settings.resetTimestampMs && !$('fh-reset-dt').value) {
+    $('fh-reset-dt').value = toLocalDateTimeInput(settings.resetTimestampMs);
   }
-  if (settings.actualUsageText !== undefined && $('input-actual-usage').value !== settings.actualUsageText) {
-    $('input-actual-usage').value = settings.actualUsageText;
+  if (settings.actualUsageText !== undefined && $('fh-actual-usage').value !== settings.actualUsageText) {
+    $('fh-actual-usage').value = settings.actualUsageText;
   }
+  $('fh-range-label').textContent = `${fmtTime(scanResult.windowStartMs)} ~ ${fmtTime(scanResult.windowEndMs)}`;
 
-  $('window-range-label').textContent =
-    `${fmtTime(scanResult.windowStartMs)} ~ ${fmtTime(scanResult.windowEndMs)}`;
+  const fh = scanResult.window;
+  $('fh-est-usage').textContent = fmtNum(fh.estimatedUsage);
+  $('fh-tokens-compact').textContent = `${fmtInt(fh.miss)} / ${fmtInt(fh.hit)} / ${fmtInt(fh.output)}`;
+  $('fh-session-count').textContent = `${fh.sessionCount} 个活跃会话 · ${fh.steps} 步`;
+  $('fh-sessions-badge').textContent = `${fh.sessionCount} 个会话`;
+  renderModelRows($('fh-model-tbody'), fh.byModel);
+  renderSessionRows($('fh-sessions-tbody'), fh.sessions);
+  updateComparisonBlock(
+    fh.estimatedUsage,
+    $('fh-actual-usage'),
+    $('fh-actual-display'),
+    $('fh-diff-usage'),
+    $('fh-ratio-usage')
+  );
 
-  const w = scanResult.window;
-  $('win-tokens-compact').textContent = `${fmtInt(w.miss)} / ${fmtInt(w.hit)} / ${fmtInt(w.output)}`;
-  $('win-session-count').textContent = `${w.sessionCount} 个活跃会话 · ${w.steps} 步`;
-  $('win-sessions-badge').textContent = `${w.sessionCount} 个会话`;
-  renderModelRows($('win-model-tbody'), w.byModel);
-  renderSessionRows($('win-sessions-tbody'), w.sessions);
-  updateComparisonCards();
+  // 2. 周额度分页
+  const wkIsReset = settings.weeklyMode === 'reset';
+  $('wk-mode-rolling').classList.toggle('active', !wkIsReset);
+  $('wk-mode-reset').classList.toggle('active', wkIsReset);
+  $('wk-reset-controls').classList.toggle('hidden', !wkIsReset);
+  if (settings.weeklyResetTimestampMs && !$('wk-reset-dt').value) {
+    $('wk-reset-dt').value = toLocalDateTimeInput(settings.weeklyResetTimestampMs);
+  }
+  if (settings.weeklyActualUsageText !== undefined && $('wk-actual-usage').value !== settings.weeklyActualUsageText) {
+    $('wk-actual-usage').value = settings.weeklyActualUsageText;
+  }
+  $('wk-range-label').textContent = `${fmtTime(scanResult.weeklyStartMs)} ~ ${fmtTime(scanResult.weeklyEndMs)}`;
 
-  // 全量分页
-  const a = scanResult.all;
-  $('all-est-usage').textContent = fmtNum(a.estimatedUsage);
-  $('all-miss-tokens').textContent = fmtInt(a.miss);
-  $('all-hit-tokens').textContent = fmtInt(a.hit);
-  $('all-out-tokens').textContent = fmtInt(a.output);
-  $('all-session-count').textContent = `共 ${a.sessionCount} 个会话 · ${a.steps} 步`;
-  $('all-sessions-badge').textContent = `${a.sessionCount} 个会话`;
+  const wk = scanResult.weekly;
+  const hasAnyWeeklyPrice = wk.byModel.some((m) => m.pricing.configured);
+  $('wk-unconfigured-hint').classList.toggle('hidden', hasAnyWeeklyPrice);
+  $('wk-est-usage').textContent = fmtNum(wk.estimatedUsage);
+  $('wk-tokens-compact').textContent = `${fmtInt(wk.miss)} / ${fmtInt(wk.hit)} / ${fmtInt(wk.output)}`;
+  $('wk-session-count').textContent = `${wk.sessionCount} 个活跃会话 · ${wk.steps} 步`;
+  $('wk-sessions-badge').textContent = `${wk.sessionCount} 个会话`;
+  renderModelRows($('wk-model-tbody'), wk.byModel);
+  renderSessionRows($('wk-sessions-tbody'), wk.sessions);
+  updateComparisonBlock(
+    wk.estimatedUsage,
+    $('wk-actual-usage'),
+    $('wk-actual-display'),
+    $('wk-diff-usage'),
+    $('wk-ratio-usage')
+  );
+
+  // 3. 全量导出分页
+  const all = scanResult.all;
+  $('all-est-usage').textContent = fmtNum(all.estimatedUsage);
+  $('all-pricing-kind-sub').textContent =
+    `${tierLabel} · ${all.pricingKind === 'weekly' ? '按周额度单价' : '按5小时单价'}`;
+  $('all-miss-tokens').textContent = fmtInt(all.miss);
+  $('all-hit-tokens').textContent = fmtInt(all.hit);
+  $('all-out-tokens').textContent = fmtInt(all.output);
+  $('all-session-count').textContent = `共 ${all.sessionCount} 个会话 · ${all.steps} 步`;
+  $('all-sessions-badge').textContent = `${all.sessionCount} 个会话`;
   $('input-root-dir').value = settings.rootDir;
+  $('select-all-pricing-kind').value = settings.allScopePricingKind || 'fiveHour';
+  renderModelRows($('all-model-tbody'), all.byModel);
+  renderSessionRows($('all-sessions-tbody'), all.sessions);
 
-  renderPricingTable(scanResult.detectedFamilies, settings.modelPrices);
-  renderModelRows($('all-model-tbody'), a.byModel);
-  renderSessionRows($('all-sessions-tbody'), a.sessions);
+  // 4. 价格设置分页
+  const isBudget = settings.planTier === 'budget_pro';
+  $('tier-card-standard').classList.toggle('active', !isBudget);
+  $('tier-card-budget').classList.toggle('active', isBudget);
+  $('btn-copy-standard-2x').classList.toggle('hidden', !isBudget);
 
-  setStatus(`已扫描 ${a.sessionCount} 个会话（更新于 ${fmtTime(scanResult.generatedAtMs)}）`);
+  state.draftFiveHour = {};
+  state.draftWeekly = {};
+  renderEditablePriceTable(
+    $('fh-pricing-tbody'),
+    scanResult.detectedFamilies,
+    settings.fiveHourPrices,
+    state.draftFiveHour,
+    settings.planTier,
+    'fiveHour'
+  );
+  renderEditablePriceTable(
+    $('wk-pricing-tbody'),
+    scanResult.detectedFamilies,
+    settings.weeklyPrices,
+    state.draftWeekly,
+    settings.planTier,
+    'weekly'
+  );
+
+  setStatus(`已扫描 ${all.sessionCount} 个会话 · 当前套餐：${tierLabel}（${fmtTime(scanResult.generatedAtMs)}）`);
 }
 
 async function refreshUsage() {
@@ -228,17 +291,9 @@ async function refreshUsage() {
 }
 
 async function saveSettings(partial) {
-  const current = state.payload?.settings || {};
-  const body = {
-    rootDir: partial.rootDir ?? current.rootDir,
-    modelPrices: partial.modelPrices ?? state.draftPrices,
-    windowMode: partial.windowMode ?? current.windowMode ?? 'rolling',
-    resetTimestampMs: partial.resetTimestampMs !== undefined ? partial.resetTimestampMs : current.resetTimestampMs,
-    actualUsageText: partial.actualUsageText ?? $('input-actual-usage').value.trim(),
-  };
   const payload = await apiFetch('/api/settings', {
     method: 'POST',
-    body: JSON.stringify(body),
+    body: JSON.stringify(partial),
   });
   render(payload);
   return payload;
@@ -278,82 +333,158 @@ async function handleExport(mode) {
   setStatus(`已触发下载：${res.fileName}（${includeTitle ? '含对话名称' : '已隐藏对话名称'}）`);
 }
 
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function bindEvents() {
-  $('tabbtn-window').addEventListener('click', () => switchTab('window'));
-  $('tabbtn-all').addEventListener('click', () => switchTab('all'));
-  $('btn-refresh').addEventListener('click', refreshUsage);
-  $('btn-goto-pricing').addEventListener('click', () => {
-    switchTab('all');
-    $('pricing-card').scrollIntoView({ behavior: 'smooth' });
+  for (const name of TABS) {
+    $(`tabbtn-${name}`).addEventListener('click', () => switchTab(name));
+  }
+  $('tier-pill').addEventListener('click', () => switchTab('pricing'));
+  document.querySelectorAll('.goto-pricing-btn').forEach((btn) => {
+    btn.addEventListener('click', () => switchTab('pricing'));
   });
+  $('btn-refresh').addEventListener('click', refreshUsage);
 
-  $('mode-rolling').addEventListener('click', () => saveSettings({ windowMode: 'rolling' }));
-  $('mode-reset').addEventListener('click', () => {
-    const dtVal = $('input-reset-dt').value;
+  // 5小时窗口事件
+  $('fh-mode-rolling').addEventListener('click', () => saveSettings({ windowMode: 'rolling' }));
+  $('fh-mode-reset').addEventListener('click', () => {
+    const dtVal = $('fh-reset-dt').value;
     const ms = dtVal ? Date.parse(dtVal) : Date.now();
-    $('input-reset-dt').value = toLocalDateTimeInput(ms);
+    $('fh-reset-dt').value = toLocalDateTimeInput(ms);
     saveSettings({ windowMode: 'reset', resetTimestampMs: ms });
   });
-
-  $('input-reset-dt').addEventListener('change', () => {
-    const ms = Date.parse($('input-reset-dt').value);
-    if (Number.isFinite(ms)) {
-      saveSettings({ windowMode: 'reset', resetTimestampMs: ms });
-    }
+  $('fh-reset-dt').addEventListener('change', () => {
+    const ms = Date.parse($('fh-reset-dt').value);
+    if (Number.isFinite(ms)) saveSettings({ windowMode: 'reset', resetTimestampMs: ms });
   });
-
-  $('btn-apply-countdown').addEventListener('click', () => {
-    const mins = Number($('input-countdown-min').value);
+  $('fh-apply-countdown').addEventListener('click', () => {
+    const mins = Number($('fh-countdown-min').value);
     if (!Number.isFinite(mins) || mins < 0) return;
     const resetMs = Date.now() + mins * 60_000;
-    $('input-reset-dt').value = toLocalDateTimeInput(resetMs);
+    $('fh-reset-dt').value = toLocalDateTimeInput(resetMs);
     saveSettings({ windowMode: 'reset', resetTimestampMs: resetMs });
   });
 
-  let actualTimer = null;
-  $('input-actual-usage').addEventListener('input', () => {
-    updateComparisonCards();
-    clearTimeout(actualTimer);
-    actualTimer = setTimeout(() => {
-      saveSettings({ actualUsageText: $('input-actual-usage').value.trim() }).catch(() => {});
-    }, 450);
+  let fhActualTimer = null;
+  $('fh-actual-usage').addEventListener('input', () => {
+    if (state.payload) {
+      updateComparisonBlock(
+        state.payload.scanResult.window.estimatedUsage,
+        $('fh-actual-usage'),
+        $('fh-actual-display'),
+        $('fh-diff-usage'),
+        $('fh-ratio-usage')
+      );
+    }
+    clearTimeout(fhActualTimer);
+    fhActualTimer = setTimeout(() => {
+      saveSettings({ actualUsageText: $('fh-actual-usage').value.trim() }).catch(() => {});
+    }, 400);
   });
-
-  $('btn-clear-actual').addEventListener('click', () => {
-    $('input-actual-usage').value = '';
-    updateComparisonCards();
+  $('fh-clear-actual').addEventListener('click', () => {
+    $('fh-actual-usage').value = '';
     saveSettings({ actualUsageText: '' });
   });
 
-  $('btn-save-prices').addEventListener('click', async () => {
-    await saveSettings({ modelPrices: state.draftPrices });
-    setStatus('模型单价已保存并重新统计');
+  // 周额度事件
+  $('wk-mode-rolling').addEventListener('click', () => saveSettings({ weeklyMode: 'rolling' }));
+  $('wk-mode-reset').addEventListener('click', () => {
+    const dtVal = $('wk-reset-dt').value;
+    const ms = dtVal ? Date.parse(dtVal) : Date.now();
+    $('wk-reset-dt').value = toLocalDateTimeInput(ms);
+    saveSettings({ weeklyMode: 'reset', weeklyResetTimestampMs: ms });
+  });
+  $('wk-reset-dt').addEventListener('change', () => {
+    const ms = Date.parse($('wk-reset-dt').value);
+    if (Number.isFinite(ms)) saveSettings({ weeklyMode: 'reset', weeklyResetTimestampMs: ms });
+  });
+  $('wk-apply-countdown').addEventListener('click', () => {
+    const hours = Number($('wk-countdown-hours').value);
+    if (!Number.isFinite(hours) || hours < 0) return;
+    const resetMs = Date.now() + hours * 3_600_000;
+    $('wk-reset-dt').value = toLocalDateTimeInput(resetMs);
+    saveSettings({ weeklyMode: 'reset', weeklyResetTimestampMs: resetMs });
   });
 
-  $('btn-reset-prices').addEventListener('click', async () => {
-    const resetMap = {};
-    for (const fam of state.payload?.scanResult?.detectedFamilies || ['Neon']) {
-      resetMap[fam] = fam === 'Neon' ? { miss: 20, hit: 0.2, output: 20 } : { miss: 0, hit: 0, output: 0 };
+  let wkActualTimer = null;
+  $('wk-actual-usage').addEventListener('input', () => {
+    if (state.payload) {
+      updateComparisonBlock(
+        state.payload.scanResult.weekly.estimatedUsage,
+        $('wk-actual-usage'),
+        $('wk-actual-display'),
+        $('wk-diff-usage'),
+        $('wk-ratio-usage')
+      );
     }
-    await saveSettings({ modelPrices: resetMap });
-    setStatus('已恢复默认单价（Neon: 20/0.2/20，其他模型: 0）');
+    clearTimeout(wkActualTimer);
+    wkActualTimer = setTimeout(() => {
+      saveSettings({ weeklyActualUsageText: $('wk-actual-usage').value.trim() }).catch(() => {});
+    }, 400);
+  });
+  $('wk-clear-actual').addEventListener('click', () => {
+    $('wk-actual-usage').value = '';
+    saveSettings({ weeklyActualUsageText: '' });
   });
 
-  $('btn-save-dir').addEventListener('click', async () => {
-    await saveSettings({ rootDir: $('input-root-dir').value.trim() });
+  // 全量导出事件
+  $('btn-save-dir').addEventListener('click', () => {
+    saveSettings({ rootDir: $('input-root-dir').value.trim() });
   });
-
+  $('select-all-pricing-kind').addEventListener('change', () => {
+    saveSettings({ allScopePricingKind: $('select-all-pricing-kind').value });
+  });
   $('btn-download-csv').addEventListener('click', () => handleExport('download').catch((e) => setStatus(e.message, true)));
   $('btn-save-downloads').addEventListener('click', () => handleExport('downloads').catch((e) => setStatus(e.message, true)));
   $('btn-copy-csv').addEventListener('click', () => handleExport('copy').catch((e) => setStatus(e.message, true)));
+
+  // 价格设置事件
+  $('tier-card-standard').addEventListener('click', async () => {
+    await saveSettings({ planTier: 'standard_pro' });
+    setStatus('已切换至正价 Pro');
+  });
+  $('tier-card-budget').addEventListener('click', async () => {
+    await saveSettings({ planTier: 'budget_pro' });
+    setStatus('已切换至低价 Pro（5小时单价默认为正价 2 倍）');
+  });
+
+  const saveAllPrices = async () => {
+    await saveSettings({
+      fiveHourPrices: state.draftFiveHour,
+      weeklyPrices: state.draftWeekly,
+    });
+    setStatus('已保存当前套餐的 5 小时与周额度单价并重新计算');
+  };
+  $('btn-save-prices').addEventListener('click', saveAllPrices);
+  $('btn-save-prices-wk').addEventListener('click', saveAllPrices);
+
+  $('btn-reset-tier-prices').addEventListener('click', async () => {
+    await saveSettings({ fiveHourPrices: {}, weeklyPrices: {} });
+    setStatus('已恢复当前套餐默认价格');
+  });
+
+  $('btn-clear-weekly-prices').addEventListener('click', async () => {
+    await saveSettings({ weeklyPrices: {} });
+    setStatus('已清空当前套餐周额度单价');
+  });
+
+  $('btn-copy-standard-2x').addEventListener('click', async () => {
+    const stdFh = state.payload?.settings?.tierPrices?.standard_pro?.fiveHour || {};
+    const families = state.payload?.scanResult?.detectedFamilies || ['Neon', 'Hydrogen'];
+    const doubled = {};
+    for (const fam of families) {
+      const base = stdFh[fam]
+        || (fam === 'Neon' ? { miss: 20, hit: 0.2, output: 20 } : fam === 'Hydrogen' ? { miss: 10, hit: 0.1, output: 10 } : null);
+      if (base) {
+        doubled[fam] = {
+          miss: Number((Number(base.miss) * 2).toFixed(6)),
+          hit: Number((Number(base.hit) * 2).toFixed(6)),
+          output: Number((Number(base.output) * 2).toFixed(6)),
+          configured: true,
+        };
+      }
+    }
+    await saveSettings({ fiveHourPrices: doubled });
+    setStatus('已按正价 Pro 5小时单价 × 2 填充到低价 Pro');
+  });
 }
 
 bindEvents();
