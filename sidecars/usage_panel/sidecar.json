@@ -1,0 +1,21 @@
+{
+  "command": "node",
+  "args": ["main.mjs"],
+  "restart_policy": "always",
+  "display_name": "用量推断",
+  "description": "统计本地 transcript.jsonl 各模型 Token 用量，提供 5 小时窗口估算对比与 CSV 导出。",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "用量推断",
+    "views": [
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "用量推断"
+      }
+    ]
+  }
+}

@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' blob: data:; frame-src 'none'; child-src 'none';">
+  <title>Antigravity 用量推断</title>
+  <script src="/preload.js"></script>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="topbar-row">
+        <div>
+          <h1 class="app-title">Antigravity 用量推断</h1>
+          <p id="status-line" class="status-line">正在加载本地日志...</p>
+        </div>
+        <button id="btn-refresh" type="button" class="btn btn-secondary">刷新统计</button>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="功能分页">
+        <button type="button" role="tab" id="tabbtn-window" aria-controls="tab-window" aria-selected="true" data-tab="window" class="tab active">5小时窗口对比</button>
+        <button type="button" role="tab" id="tabbtn-all" aria-controls="tab-all" aria-selected="false" data-tab="all" class="tab">全量历史与导出</button>
+      </nav>
+    </header>
+
+    <!-- 分页 1（默认）：5小时窗口统计与实际用量对比 -->
+    <main id="tab-window" class="tab-panel active" role="tabpanel" aria-labelledby="tabbtn-window">
+      <section class="card notice-card">
+        <div class="notice-text">
+          Antigravity 插件接口暂未开放官方实时配额与重置时间。默认统计<strong>最近 5 小时</strong>日志，你也可以填入界面显示的重置时间与实际用量进行对比校准。
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">窗口时间与实际用量</h2>
+          <span id="window-range-label" class="muted-tag">-</span>
+        </div>
+
+        <div class="control-grid">
+          <div class="field-group">
+            <label class="field-label">窗口模式</label>
+            <div class="segmented">
+              <button type="button" id="mode-rolling" class="seg-btn active">最近 5 小时滚动</button>
+              <button type="button" id="mode-reset" class="seg-btn">按重置时间锁定</button>
+            </div>
+          </div>
+
+          <div id="reset-controls" class="field-group hidden">
+            <label class="field-label" for="input-reset-dt">下次重置时间（窗口 = 重置前 5 小时）</label>
+            <div class="inline-row">
+              <input id="input-reset-dt" type="datetime-local" class="input">
+              <input id="input-countdown-min" type="number" min="0" step="1" placeholder="或填剩余分钟" class="input input-sm">
+              <button id="btn-apply-countdown" type="button" class="btn btn-secondary btn-sm">按倒计时换算</button>
+            </div>
+          </div>
+
+          <div class="field-group">
+            <label class="field-label" for="input-actual-usage">实际用量（手动填入以便对比）</label>
+            <div class="inline-row">
+              <input id="input-actual-usage" type="number" min="0" step="any" placeholder="例如 38.5 或实际额度数值" class="input">
+              <button id="btn-clear-actual" type="button" class="btn btn-ghost btn-sm">清空</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="metrics-grid">
+        <div class="metric-card accent">
+          <div class="metric-label">公式估算用量</div>
+          <div id="win-est-usage" class="metric-value">-</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">实际填写用量</div>
+          <div id="win-actual-usage" class="metric-value">-</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">差值 (估算 - 实际)</div>
+          <div id="win-diff-usage" class="metric-value">-</div>
+          <div id="win-ratio-usage" class="metric-sub"></div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">窗口内未命中 / 命中 / 输出</div>
+          <div id="win-tokens-compact" class="metric-value sm-num">-</div>
+          <div id="win-session-count" class="metric-sub">-</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">窗口内分模型统计（点击前往单价设置）</h2>
+          <button id="btn-goto-pricing" type="button" class="link-btn">调整各模型价格 →</button>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模型系列</th>
+                <th class="num">未命中</th>
+                <th class="num">命中</th>
+                <th class="num">输出</th>
+                <th class="num">单价 (未/命/出)</th>
+                <th class="num">估算小计</th>
+              </tr>
+            </thead>
+            <tbody id="win-model-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">窗口内活跃会话（最新在最前）</h2>
+          <span id="win-sessions-badge" class="muted-tag">0 个会话</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>最新时间</th>
+                <th>会话</th>
+                <th class="num">未命中</th>
+                <th class="num">命中</th>
+                <th class="num">输出</th>
+                <th class="num">估算</th>
+                <th>模型</th>
+              </tr>
+            </thead>
+            <tbody id="win-sessions-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <!-- 分页 2：全量历史、多模型单价配置与 CSV 导出 -->
+    <main id="tab-all" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-all">
+      <section class="metrics-grid">
+        <div class="metric-card accent">
+          <div class="metric-label">全量公式估算用量</div>
+          <div id="all-est-usage" class="metric-value">-</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">缓存未命中 Token 总数</div>
+          <div id="all-miss-tokens" class="metric-value sm-num">-</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">缓存命中 Token 总数</div>
+          <div id="all-hit-tokens" class="metric-value sm-num">-</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">输出 Token 总数 / 会话数</div>
+          <div id="all-out-tokens" class="metric-value sm-num">-</div>
+          <div id="all-session-count" class="metric-sub">-</div>
+        </div>
+      </section>
+
+      <section id="pricing-card" class="card">
+        <div class="section-head">
+          <h2 class="section-title">分模型 Token 单价配置（每 1M Token）</h2>
+          <div class="inline-row">
+            <button id="btn-reset-prices" type="button" class="btn btn-secondary btn-sm">恢复默认 (Neon 20/0.2/20)</button>
+            <button id="btn-save-prices" type="button" class="btn btn-primary btn-sm">保存并重算</button>
+          </div>
+        </div>
+        <p class="hint-text">Neon 默认为 20 / 0.2 / 20；其余模型系列默认按 0 计算，填好单价后点击“保存并重算”即可同步更新两个分页。</p>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模型系列</th>
+                <th>缓存未命中单价</th>
+                <th>缓存命中单价</th>
+                <th>输出单价</th>
+                <th>状态 / 快捷</th>
+              </tr>
+            </thead>
+            <tbody id="pricing-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">扫描目录与 CSV 导出</h2>
+        </div>
+        <div class="control-grid">
+          <div class="field-group">
+            <label class="field-label" for="input-root-dir">扫描目录</label>
+            <div class="inline-row">
+              <input id="input-root-dir" type="text" class="input">
+              <button id="btn-save-dir" type="button" class="btn btn-secondary btn-sm">应用并重扫</button>
+            </div>
+          </div>
+
+          <div class="export-bar">
+            <div class="inline-row wrap">
+              <label class="field-label inline-label" for="select-export-scope">导出范围：</label>
+              <select id="select-export-scope" class="input input-select">
+                <option value="all">全量历史会话</option>
+                <option value="window">当前 5 小时窗口</option>
+              </select>
+
+              <label class="checkbox-label" title="默认不勾选：对话名称可能包含个人或项目隐私">
+                <input id="chk-include-title" type="checkbox">
+                <span>导出 CSV 携带对话名字（默认不携带，保护隐私）</span>
+              </label>
+            </div>
+
+            <div class="inline-row wrap">
+              <button id="btn-download-csv" type="button" class="btn btn-primary">下载 CSV</button>
+              <button id="btn-save-downloads" type="button" class="btn btn-secondary">保存到下载目录</button>
+              <button id="btn-copy-csv" type="button" class="btn btn-ghost">复制 CSV 内容</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">全量模型汇总</h2>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>模型系列</th>
+                <th class="num">未命中</th>
+                <th class="num">命中</th>
+                <th class="num">输出</th>
+                <th class="num">单价 (未/命/出)</th>
+                <th class="num">估算小计</th>
+              </tr>
+            </thead>
+            <tbody id="all-model-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <h2 class="section-title">全量会话明细（最新在最前）</h2>
+          <span id="all-sessions-badge" class="muted-tag">0 个会话</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>最新时间</th>
+                <th>会话</th>
+                <th class="num">未命中</th>
+                <th class="num">命中</th>
+                <th class="num">输出</th>
+                <th class="num">估算</th>
+                <th>模型</th>
+              </tr>
+            </thead>
+            <tbody id="all-sessions-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
